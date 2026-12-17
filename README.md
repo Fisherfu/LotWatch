@@ -147,3 +147,8 @@ and replace `SyntheticSource` in `pipeline.py`.
 
 - Nelson, L. S. (1984). The Shewhart Control Chart: Tests for Special Causes. *Journal of Quality Technology*, 16(4).
 - AEC-Q002, Guidelines for Statistical Yield Analysis (origin of SYL and SBL; this project uses a simplified version).
+
+## License
+
+MIT, see [LICENSE](LICENSE). The Tennessee Eastman data is not included; it is in the public
+domain under its own terms, see [docs/data/TEP.md](docs/data/TEP.md).

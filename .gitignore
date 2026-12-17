@@ -13,3 +13,5 @@ var/
 *.xlsx
 *.pptx
 *.docx
+# Private notes for Claude Code, kept local
+CLAUDE.md

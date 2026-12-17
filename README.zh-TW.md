@@ -44,3 +44,7 @@ lotwatch tep-evaluate   # 第一次執行會下載約 0.9 GB 的 TEP 資料，�
 - 各故障的完整數字請見[英文版](README.md#tennessee-eastman-process)。
 
 架構、限制與後續規劃請見[英文版](README.md)。
+
+## 授權
+
+程式碼採 MIT 授權，見 [LICENSE](LICENSE)。本專案不附 Tennessee Eastman 資料；該資料以公有領域條款釋出，見 [docs/data/TEP.md](docs/data/TEP.md)。
