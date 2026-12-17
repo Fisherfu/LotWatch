@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>LotWatch</title>
+<style>
+:root{--ink:#17212b;--mute:#5d6b78;--line:#d9e0e6;--bg:#f4f6f8;--card:#fff;--blue:#1f6feb;--red:#c9302c}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:14px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+h1{font-size:19px;margin:0}h2{font-size:17px;margin:0 0 4px}select{font:inherit;padding:4px 8px}
+.mute{color:var(--mute);font-size:13px}main{display:grid;grid-template-columns:340px 1fr;gap:20px;padding:20px 24px}
+#list{max-height:calc(100vh - 110px);overflow:auto;display:grid;gap:8px;align-content:start}
+#list button{font:inherit;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 12px;cursor:pointer}
+#list button[aria-pressed=true]{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+#detail{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:18px;min-width:0}
+table{border-collapse:collapse;width:100%;margin:8px 0 18px}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+.suspect{color:var(--red);font-weight:600}h3{font-size:15px;margin:18px 0 0}svg{width:100%;height:auto;margin-top:10px}
+@media(max-width:800px){main{grid-template-columns:1fr}#list{max-height:260px}}
+</style></head><body>
+<header><h1>LotWatch</h1><label>Line <select id="line"></select></label>
+<label>Show <select id="kind"><option value="spc">Process alerts</option><option value="yield">Yield alerts</option></select></label>
+<span class="mute" id="sync"></span><span class="mute">Synthetic data</span></header>
+<main><div id="list"></div><section id="detail">Loading…</section></main>
+<script>
+const $=id=>document.getElementById(id);let alerts=[];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error((await r.json()).detail);return r.json()};
+function chart(rows,flagged){
+ const W=820,H=300,L=52,R=56,T=14,B=28,set=new Set(flagged);
+ const v=rows.flatMap(r=>[r.value,r.lower,r.upper]),lo=Math.min(...v),hi=Math.max(...v),pad=(hi-lo)*.06;
+ const x=i=>L+i*(W-L-R)/(rows.length-1),y=a=>T+(hi+pad-a)*(H-T-B)/(hi-lo+2*pad),r0=rows[0];
+ const rule=(a,n,d)=>`<line x1="${L}" x2="${W-R}" y1="${y(a)}" y2="${y(a)}" stroke="#8a97a3" stroke-dasharray="${d}"/><text x="${W-R+5}" y="${y(a)+4}" font-size="12" fill="#5d6b78">${n}</text><text x="${L-6}" y="${y(a)+4}" font-size="12" text-anchor="end" fill="#5d6b78">${a.toFixed(2)}</text>`;
+ const dots=rows.map((r,i)=>`<circle cx="${x(i)}" cy="${y(r.value)}" r="${set.has(r.lot_id)?4.5:2}" fill="${set.has(r.lot_id)?'#c9302c':'#1f6feb'}"><title>${esc(r.lot_id)} ${r.value.toFixed(3)} (${r.z.toFixed(1)}σ)</title></circle>`).join('');
+ return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Control chart">${rule(r0.upper,'+3σ','5 4')}${rule(r0.center,'centre','0')}${rule(r0.lower,'−3σ','5 4')}<polyline fill="none" stroke="#1f6feb" stroke-opacity=".3" points="${rows.map((r,i)=>x(i)+','+y(r.value)).join(' ')}"/>${dots}<text x="${L}" y="${H-6}" font-size="12" fill="#5d6b78">${rows[0].finished_at.slice(0,10)}</text><text x="${W-R}" y="${H-6}" text-anchor="end" font-size="12" fill="#5d6b78">${rows.at(-1).finished_at.slice(0,10)}</text></svg>`}
+async function show(a,btn){
+ document.querySelectorAll('#list button').forEach(b=>b.setAttribute('aria-pressed',b===btn));
+ let h=`<h2>${esc(a.subject)} on ${esc(a.part)}</h2><div class="mute">${esc(a.reason)} · first lot ${esc(a.first_lot)} · ${a.lots.length} lots · ${esc(a.status)}</div>`;
+ if(a.kind==='spc'){const q=new URLSearchParams({part:a.part,metric:a.subject});
+  h+=chart(await get(`/api/lines/${$('line').value}/series?${q}`),a.lots);
+  h+='<h3>Where to look first</h3><table>'+a.findings.map(f=>`<tr><td>${esc(f.cause)}</td><td class="${f.verdict}">${esc(f.verdict)}</td><td>${esc(f.evidence)}</td></tr>`).join('')+'</table>'}
+ else h+='<h3>Lots</h3><p>'+a.lots.map(esc).join(', ')+'</p>';
+ const c=a.verification;if(c)h+=`<h3>What happened afterwards</h3><p>Flagged lots had a ${(c.flagged_defect_rate*100).toFixed(2)}% defect rate, against ${(c.control_defect_rate*100).toFixed(2)}% for ${c.control_lots} comparable lots (p ${c.p_value<.001?'&lt; 0.001':'= '+c.p_value}).</p>`;
+ $('detail').innerHTML=h}
+function render(){const s=alerts.filter(a=>a.kind===$('kind').value).sort((a,b)=>b.lots.length-a.lots.length);$('list').innerHTML='';
+ if(!s.length){$('detail').textContent='No alerts.';return}
+ s.forEach((a,i)=>{const b=document.createElement('button');b.innerHTML=`<b>${esc(a.subject)}</b> · ${esc(a.part)}<br><span class="mute">${a.opened_at.slice(0,16)} · ${a.lots.length} lots</span>`;b.onclick=()=>show(a,b);$('list').append(b);if(!i)show(a,b)})}
+async function load(){try{const d=await get(`/api/lines/${$('line').value}/alerts`);alerts=d.alerts;$('sync').textContent='Last cycle '+d.synced_at;render()}catch(e){$('detail').textContent=e.message+' Retrying…';setTimeout(load,2000)}}
+$('line').onchange=load;$('kind').onchange=render;
+get('/api/lines').then(l=>{$('line').innerHTML=l.map(x=>`<option>${esc(x.code)}</option>`).join('');load()});
+</script></body></html>

@@ -1,0 +1,14 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+var/
+.env
+# Never commit real production data or office files
+*.db
+*.sqlite*
+*.csv
+*.xlsx
+*.pptx
+*.docx

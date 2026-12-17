@@ -1,0 +1,46 @@
+# Second fictional line: same engine, different settings.
+code = "DEMO-B"
+seed = 21
+n_lots = 600
+baseline_lots = 60        # per part: lots used to estimate limits (SPC "Phase I")
+nelson_rules = [1, 2, 5]
+cooldown_hours = 48
+machines = ["M1", "M2", "M3"]
+defect_codes = ["SHORT_SHOT", "FLASH", "SCRATCH"]
+sbl_min_units = 5
+
+[material]
+name = "resin"
+property = "melt_index"
+
+[parts.P-100]
+part_weight_g = 20.0
+wall_mm = 2.00
+coat_um = 30.0
+mold_temp_c = 210.0
+oven_temp_c = 140.0
+
+[parts.P-200]
+part_weight_g = 24.0
+wall_mm = 2.40
+coat_um = 34.0
+mold_temp_c = 222.0
+oven_temp_c = 146.0
+
+[parts.P-300]
+part_weight_g = 28.0
+wall_mm = 2.80
+coat_um = 38.0
+mold_temp_c = 234.0
+oven_temp_c = 152.0
+
+[[stations]]
+code = "MOLD"
+metrics = ["part_weight_g", "wall_mm"]
+params = ["mold_temp_c"]
+uses_material = true
+
+[[stations]]
+code = "COAT"
+metrics = ["coat_um"]
+params = ["oven_temp_c"]
