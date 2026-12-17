@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 var/
+/data/
 .env
 # Never commit real production data or office files
 *.db

@@ -6,7 +6,8 @@ Config-driven process monitoring for manufacturing lots: robust SPC limits, yiel
 triage, after-the-fact verification, and an evaluation harness that scores all of it against
 faults with known causes.
 
-**All data is synthetic.** The production lines, parts and stations are fictional.
+**All data is simulated.** The demo production lines, parts and stations are fictional; the
+Tennessee Eastman Process data is a public simulated benchmark ([source and terms](docs/data/TEP.md)).
 
 ![Dashboard](docs/dashboard.png)
 
@@ -19,6 +20,7 @@ pytest
 lotwatch run        # one monitoring cycle for every line (dry run)
 lotwatch evaluate   # score the engine against injected faults
 lotwatch serve      # dashboard at http://127.0.0.1:8000
+lotwatch tep-evaluate   # downloads ~0.9 GB of TEP data on first use, then scores it
 ```
 
 ## Results
@@ -44,6 +46,55 @@ lotwatch serve      # dashboard at http://127.0.0.1:8000
 any lot inside it is flagged, so a few detections may be chance. On the two
 demo lines, 22 of 42 process alerts are false alarms; reducing them is the main open problem.
 
+## Tennessee Eastman Process
+
+The same Nelson rules on the Tennessee Eastman Process (Rieth et al. 2017; 500 testing runs per
+fault, 52 variables, one sample every 3 minutes, fault from sample 161). Limits are median/MAD per
+variable, fitted on fault-free training runs only. A sample alarms when any variable breaks a rule.
+Reproduce with `lotwatch tep-evaluate` and `lotwatch tep-evaluate --rules 1`.
+
+| Rules | False alarms per sample (fault-free testing) | Fault-free runs with a false alarm |
+|---|---|---|
+| 1, 2, 5 | 99.3% | 100% |
+| 1 only | 11.9% | 100% |
+
+| Fault | Detection rate, rules 1, 2, 5 | Detection rate, rule 1 | Median delay, rule 1 |
+|---|---|---|---|
+| 1 | 100% | 99.7% | 6 min |
+| 2 | 100% | 99.0% | 18 min |
+| 3 | 100% | 12.7% | 27 min |
+| 4 | 100% | 100% | 0 min |
+| 5 | 100% | 44.7% | 0 min |
+| 6 | 100% | 100% | 0 min |
+| 7 | 100% | 100% | 0 min |
+| 8 | 100% | 97.7% | 24 min |
+| 9 | 100% | 13.1% | 27 min |
+| 10 | 100% | 65.2% | 27 min |
+| 11 | 100% | 88.2% | 9 min |
+| 12 | 100% | 99.0% | 12 min |
+| 13 | 100% | 95.4% | 25.5 min |
+| 14 | 100% | 100% | 0 min |
+| 15 | 100% | 13.9% | 24 min |
+| 16 | 100% | 47.3% | 24 min |
+| 17 | 100% | 93.8% | 24 min |
+| 18 | 100% | 94.5% | 27 min |
+| 19 | 100% | 45.4% | 6 min |
+| 20 | 100% | 62.3% | 27 min |
+
+Detection rate is the share of samples after the fault onset that alarm; 100% is rounded
+(faults 3, 9, 15 and 19 are 99.99%).
+
+- **The default rules alarm on 99.3% of fault-free samples, so their detection rates mean
+  nothing.** TEP variables are autocorrelated (median lag-1 autocorrelation 0.56, up to 1.00).
+  Rule 2 (nine in a row on one side) alone flags 99.1% of samples; for single variables its rate
+  tracks their autocorrelation (correlation 0.84), and variables with no autocorrelation stay near
+  the independent-normal rate (about 0.3% vs 0.39%). Rule 1 behaves per variable (median 0.25% vs
+  0.27%); it alarms often only because 52 variables are watched at once.
+- With rule 1 only, faults 3, 9 and 15 are detected at about the false alarm rate, so not
+  detected at all. Delays near 24 to 27 minutes are mostly the wait for the next false alarm
+  (12% per sample is one every 8 samples), and every run counts as "detected" for the same reason.
+- No method is compared here at a matched false alarm rate yet; that is the next step.
+
 ## How it works
 
 ```mermaid
@@ -65,6 +116,8 @@ flowchart LR
 | `triage.py` | Ranks likely causes using past data only |
 | `verify.py` | Compares defects in flagged lots with unflagged peers |
 | `evaluate.py` | Detection, delay, false alarms and triage accuracy |
+| `tep.py` | Downloads, checks and converts the Tennessee Eastman data |
+| `tep_evaluate.py` | Scores the SPC rules on Tennessee Eastman testing runs |
 
 Design choices: limits come from a fixed baseline period; no result depends on later data (tested);
 rerunning a cycle opens no duplicate alerts (tested); a failing line does not stop the others
@@ -81,7 +134,7 @@ and replace `SyntheticSource` in `pipeline.py`.
 
 - [ ] Smaller and overlapping faults, so the benchmark gets harder
 - [ ] Alert-level precision, and fewer false alarms (EWMA or CUSUM)
-- [ ] Tennessee Eastman Process adapter
+- [x] Tennessee Eastman Process adapter
 - [ ] LLM agent that investigates an alert, scored with the same harness
 - [ ] Causal methods compared with the current association-based triage
 
