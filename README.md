@@ -51,12 +51,17 @@ demo lines, 22 of 42 process alerts are false alarms; reducing them is the main 
 The same Nelson rules on the Tennessee Eastman Process (Rieth et al. 2017; 500 testing runs per
 fault, 52 variables, one sample every 3 minutes, fault from sample 161). Limits are median/MAD per
 variable, fitted on fault-free training runs only. A sample alarms when any variable breaks a rule.
-Reproduce with `lotwatch tep-evaluate` and `lotwatch tep-evaluate --rules 1`.
+Reproduce with `lotwatch tep-evaluate` and `lotwatch tep-evaluate --rules 1`; redraw the
+figures with `python scripts/tep_figures.py` (needs `pip install -e ".[tep,plots]"`).
 
 | Rules | False alarms per sample (fault-free testing) | Fault-free runs with a false alarm |
 |---|---|---|
 | 1, 2, 5 | 99.3% | 100% |
 | 1 only | 11.9% | 100% |
+
+![Rule 2 alarms most of the time on an autocorrelated variable, almost never on an uncorrelated one](docs/tep_false_alarms.png)
+
+![Detection rate per fault against the false alarm rate, for rules 1, 2, 5 and for rule 1 only](docs/tep_detection.png)
 
 | Fault | Detection rate, rules 1, 2, 5 | Detection rate, rule 1 | Median delay, rule 1 |
 |---|---|---|---|

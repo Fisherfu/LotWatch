@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.26", "pandas>=2.1", "scipy>=1.11", "fastapi>=0.110", "
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.5", "rdata>=1.0"]
 tep = ["rdata>=1.0"]  # reads the Tennessee Eastman RData files
+plots = ["matplotlib>=3.8"]  # scripts/tep_figures.py
 
 [project.scripts]
 lotwatch = "lotwatch.cli:main"
