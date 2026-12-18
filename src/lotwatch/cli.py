@@ -15,6 +15,9 @@ def main() -> None:
     p_eval = sub.add_parser("evaluate", help="score the engine against injected faults")
     p_eval.add_argument("--line", default="DEMO-A")
     p_eval.add_argument("--seeds", type=int, default=30)
+    p_rules = sub.add_parser("rules-evaluate",
+                             help="score the rule gates on candidates with a known answer")
+    p_rules.add_argument("--seeds", type=int, default=30)
     p_tep = sub.add_parser("tep-evaluate", help="score the SPC rules on Tennessee Eastman data")
     p_tep.add_argument("--data", default="data/tep")
     p_tep.add_argument("--runs", type=int, default=None, help="first N runs per fault (all)")
@@ -44,6 +47,10 @@ def main() -> None:
         from .evaluate import evaluate
         for table in evaluate(load_lines(args.configs)[args.line], args.seeds):
             print(table.round(4).to_string(index=False), end="\n\n")
+    elif args.command == "rules-evaluate":
+        from .evaluate import evaluate_rules
+        for table in evaluate_rules(args.seeds):
+            print(table.round(3).to_string(index=False), end="\n\n")
     elif args.command == "tep-download":
         from .tep import FILES, download
         names = [n for n in FILES if args.all or n != "faulty_training"]

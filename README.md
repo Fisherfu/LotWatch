@@ -46,6 +46,44 @@ lotwatch tep-evaluate   # downloads ~0.9 GB of TEP data on first use, then score
 any lot inside it is flagged, so a few detections may be chance. On the two
 demo lines, 22 of 42 process alerts are false alarms; reducing them is the main open problem.
 
+## Gating monitoring rules
+
+A rule such as "mould temperature drives part weight" decides where triage looks first, so a
+wrong one sends engineers the wrong way. `rules.py` lets a candidate go live only if it passes
+three gates, all computed **within part** (each part's mean removed first):
+
+1. **False discovery rate:** Benjamini-Hochberg q < 0.05 over every candidate tested.
+2. **Stable over time:** the within-part correlation keeps its sign in at least 3 of 4 months.
+3. **Big enough, same direction everywhere:** |within-part r| ≥ 0.15, with one sign in every part.
+
+Scored on 224 candidates per seed whose answer is known (30 seeds, `lotwatch rules-evaluate`).
+Parts differ by a random amount, so part alone explains about 4% to 90% of a variable's variance.
+
+| Candidate kind (per seed) | Passes naive pooled p < 0.05 | Passes the three gates |
+|---|---|---|
+| Real within-part relation, r ≈ 0.3 (8) | 94.6% | 100% |
+| Real, but parts reverse the pooled sign (2) | 100%, with the wrong sign | 100% |
+| Real but tiny, r ≈ 0.07 (4) | 90.0% | 0% |
+| No relation; parts alone create a pooled r (6) | 99.4% | 0% |
+| Strong in one month only (4) | 95.8% | 24.2% |
+| Pure noise (200) | 84.7% | 0% |
+
+| Method | Rules accepted per seed | Precision | Recall |
+|---|---|---|---|
+| Pooled p < 0.05 (naive) | 192.4 | 2.5% | 48.7% |
+| Three gates | 11.0 | 91.2% | 100% |
+
+A rule counts as right only if it is real, large enough to act on, and points the right way.
+
+- **With thousands of lots, part differences make almost any pair "significant" when pooled.**
+  The naive test accepts 85% of pure noise and gets the sign of every reversed relation wrong.
+- Each gate removes a different failure: FDR the noise and part-made correlations, stability
+  most one-month relations, the effect-size gate the tiny ones.
+- The stability gate lets about a quarter of one-month relations through. Our reading: with six
+  months, passing needs 4 of the 5 quiet months to share the strong month's sign by chance,
+  which a coin-flip model puts at 6 in 32 (19%). These make up all the false rules left.
+- Gates are run on history before the rules go live, never on the period they then monitor.
+
 ## Tennessee Eastman Process
 
 The same Nelson rules on the Tennessee Eastman Process (Rieth et al. 2017; 500 testing runs per
@@ -177,6 +215,7 @@ flowchart LR
 | `verify.py` | Compares defects in flagged lots with unflagged peers |
 | `evaluate.py` | Detection, delay, false alarms and triage accuracy |
 | `tep.py` | Downloads, checks and converts the Tennessee Eastman data |
+| `rules.py` | Three gates a candidate input-to-output rule must pass before it goes live |
 | `detectors.py` | Shewhart, EWMA and PCA (T², SPE) statistics, and thresholds for a set false alarm rate |
 | `tep_evaluate.py` | Scores the SPC rules and the detectors on Tennessee Eastman testing runs |
 
@@ -197,6 +236,7 @@ and replace `SyntheticSource` in `pipeline.py`.
 - [ ] Alert-level precision, and fewer false alarms (EWMA or CUSUM)
 - [x] Tennessee Eastman Process adapter
 - [x] EWMA and PCA (T², SPE) compared at the same false alarm rate on TEP
+- [x] Rule gates: false discovery rate, stability over time, within-part effect
 - [ ] LLM agent that investigates an alert, scored with the same harness
 - [ ] Causal methods compared with the current association-based triage
 

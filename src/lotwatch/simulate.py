@@ -105,3 +105,58 @@ class SyntheticSource:
             materials=pd.DataFrame({"material_lot": [f"R{i:03d}" for i in range(len(index))],
                                     "value": 12 + 0.3 * index}),
         )
+
+
+# Candidate rules with a known answer, for `rules.py`. Each kind is (count, description).
+RULE_KINDS = {
+    "real": (8, "within-part relation, r about 0.3, in every part and month"),
+    "reversed": (2, "real within-part relation, but parts push the pooled r the other way"),
+    "weak": (4, "real but small, r about 0.07: significant with many lots, too weak to act on"),
+    "part_only": (6, "no relation within parts; part offsets alone make a pooled r"),
+    "one_month": (4, "strong relation in one month only"),
+    "noise": (200, "no relation at all"),
+}
+USEFUL_KINDS = ("real", "reversed")
+
+
+def rule_benchmark(seed: int, parts: int = 4, lots: int = 3000, days: int = 180
+                   ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(lots with one x and one y column per candidate, truth per candidate).
+
+    The truth gives each candidate's kind and the sign of its real within-part slope (0: none).
+
+    The truth table is for scoring only; `rules.validate` must never see it.
+    """
+    rng = np.random.default_rng(seed)
+    part = rng.integers(0, parts, lots)
+    finished = pd.Timestamp("2026-01-01") + pd.to_timedelta(
+        np.sort(rng.uniform(0, days, lots)), unit="D")
+    month = finished.month.to_numpy()
+    columns, truth = {}, []
+    for kind, (count, _) in RULE_KINDS.items():
+        for i in range(count):
+            x_part, y_part = rng.normal(0, 1, parts), rng.normal(0, 1, parts)
+            slope = 0.0
+            if kind == "real":
+                slope = 0.32 * rng.choice([-1, 1])
+            elif kind == "reversed":
+                slope = -0.32
+                y_part = 2.0 * x_part  # parts align positively, the real slope is negative
+            elif kind == "weak":
+                slope = 0.07
+            elif kind == "part_only":
+                y_part = 2.0 * x_part
+            x_within = rng.normal(0, 1, lots)
+            effect = slope * x_within
+            if kind == "one_month":
+                effect = np.where(month == rng.integers(1, days // 30 + 1),
+                                  1.5 * x_within, 0.0)
+            # How much parts differ: part alone explains about 4% to 90% of the variance,
+            # except where the kind is defined by large part differences.
+            scale = 3.0 if kind in ("reversed", "part_only") else rng.uniform(0.2, 3.0)
+            name = f"{kind}_{i}"
+            columns[f"x_{name}"] = scale * x_part[part] + x_within
+            columns[f"y_{name}"] = scale * y_part[part] + effect + rng.normal(0, 1, lots)
+            truth.append((f"x_{name}", f"y_{name}", kind, int(np.sign(slope))))
+    frame = pd.DataFrame({"part": [f"P{p}" for p in part], "finished_at": finished, **columns})
+    return frame, pd.DataFrame(truth, columns=["x", "y", "kind", "sign"])

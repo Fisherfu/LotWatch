@@ -3,6 +3,7 @@
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from .alerts import ingest
@@ -66,3 +67,38 @@ def evaluate(cfg: LineConfig, seeds: int = 30) -> tuple[pd.DataFrame, pd.DataFra
         overall.append({"limits": name, "detected": df["detected"].mean(),
                         "false_alarm_rate": sum(rates) / len(rates)})
     return pd.DataFrame(overall), pd.DataFrame(detail)
+
+
+def evaluate_rules(seeds: int = 30) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Score the rule gates on candidates with a known answer.
+
+    Returns (share of candidates of each kind that survive each stage, precision and recall of
+    the naive pooled test and of the three gates against the useful kinds).
+    """
+    from .rules import validate
+    from .simulate import RULE_KINDS, USEFUL_KINDS, rule_benchmark
+
+    frames = []
+    for seed in range(seeds):
+        frame, truth = rule_benchmark(2000 + seed)
+        frames.append(validate(frame, list(zip(truth["x"], truth["y"]))).merge(
+            truth, on=["x", "y"]))
+    df = pd.concat(frames, ignore_index=True)
+    df["naive"] = df["pooled_p"] < 0.05
+    df["within_p"] = df["p"] < 0.05
+    df["fdr"] = df["gate_fdr"]
+    df["fdr_stable"] = df["gate_fdr"] & df["gate_stable"]
+    stages = ["naive", "within_p", "fdr", "fdr_stable", "passed"]
+    survive = df.groupby("kind")[stages].mean().reindex(list(RULE_KINDS)).reset_index()
+    useful = df["kind"].isin(USEFUL_KINDS)
+    scores = []
+    for name, accepted, r in (("pooled p < 0.05 (naive)", df["naive"], df["pooled_r"]),
+                              ("three gates", df["passed"], df["within_r"])):
+        # A rule is right only if it is useful and points the right way.
+        right = accepted & useful & (np.sign(r) == df["sign"])
+        scores.append({"method": name, "accepted_per_seed": accepted.sum() / seeds,
+                       "precision": float(right.sum() / accepted.sum()) if accepted.any() else None,
+                       "recall": float(right.sum() / useful.sum()),
+                       "wrong_sign_per_seed": float((accepted & useful & ~right).sum() / seeds)})
+    return survive, pd.DataFrame(scores)
+
