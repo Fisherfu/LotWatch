@@ -98,7 +98,62 @@ Detection rate is the share of samples after the fault onset that alarm; 100% is
 - With rule 1 only, faults 3, 9 and 15 are detected at about the false alarm rate, so not
   detected at all. Delays near 24 to 27 minutes are mostly the wait for the next false alarm
   (12% per sample is one every 8 samples), and every run counts as "detected" for the same reason.
-- No method is compared here at a matched false alarm rate yet; that is the next step.
+
+### Detectors compared at the same false alarm rate
+
+Each method's alarm threshold is set so that 1% of fault-free **training** samples alarm; the
+testing runs are never used to tune anything. Reproduce with `lotwatch tep-compare`
+(`--far`, `--lam` and `--explained` change the settings).
+
+| Method | Threshold | False alarms, fault-free testing |
+|---|---|---|
+| Shewhart: largest \|z\| over the 52 variables | 3.78 | 1.09% |
+| EWMA (λ = 0.2), largest over variables, each scaled by its fault-free spread | 3.69 | 1.17% |
+| PCA T² (31 components, 90% of variance) | 52.1 | 1.07% |
+| PCA SPE | 11.8 | 1.01% |
+| PCA T² or SPE | 1.07 | 1.04% |
+
+The calibration holds on unseen fault-free runs (1.01% to 1.17%), so the methods are compared on
+equal terms. Detection rate, share of samples alarmed after the onset:
+
+| Fault | Shewhart | EWMA | PCA T² | PCA SPE | T² or SPE |
+|---|---|---|---|---|---|
+| 1 | 99.5% | 99.2% | 99.4% | 99.8% | 99.7% |
+| 2 | 98.6% | 98.7% | 98.7% | 98.1% | 98.7% |
+| 3 | 1.2% | 1.4% | 1.2% | 1.1% | 1.1% |
+| 4 | 100% | 100% | 38.7% | 99.9% | 99.9% |
+| 5 | 26.8% | **98.8%** | 23.7% | 15.1% | 25.1% |
+| 6 | 100% | 99.9% | 99.1% | 100% | 100% |
+| 7 | 100% | 100% | 100% | 100% | 100% |
+| 8 | 96.6% | 96.8% | 97.0% | 91.5% | 97.3% |
+| 9 | 1.2% | 1.4% | 1.2% | 1.1% | 1.2% |
+| 10 | 40.4% | 41.5% | 18.8% | 33.1% | 37.7% |
+| 11 | 80.3% | 92.5% | 49.0% | 60.1% | 75.0% |
+| 12 | 98.1% | 98.5% | 98.0% | 94.8% | 98.5% |
+| 13 | 94.1% | 94.4% | 93.8% | 93.8% | 94.7% |
+| 14 | 100% | **75.3%** | 99.4% | 92.4% | 100% |
+| 15 | 1.4% | 1.5% | 1.4% | 1.2% | 1.3% |
+| 16 | 21.5% | 17.1% | 6.6% | 25.6% | 24.0% |
+| 17 | 90.5% | 96.0% | 75.2% | 92.4% | 91.9% |
+| 18 | 93.6% | 94.1% | 92.8% | 93.7% | 93.7% |
+| 19 | 16.5% | 13.4% | 10.9% | 8.5% | 12.4% |
+| 20 | 45.6% | 56.2% | 23.9% | 53.5% | 52.9% |
+| Mean, all 20 | 65.3% | 68.8% | 56.4% | 62.8% | 65.3% |
+| Mean, without 3, 9, 15 | 76.6% | 80.7% | 66.2% | 73.7% | 76.6% |
+
+- **Faults 3, 9 and 15 are not detected by any method**: every rate sits at the false alarm rate.
+  This matches their reputation as the hardest TEP faults, and is the expected sign of no label
+  leakage. Their "delays" (225 to 456 minutes) are just the wait for a false alarm.
+- **EWMA wins on fault 5 and loses on fault 14, for opposite reasons, both measured.** Well after
+  the fault-5 onset, `xmv_11` holds a steady +1.9σ shift with unchanged noise; one sample rarely
+  clears 3.78, but averaging removes the noise. In fault 14, `xmv_10` keeps its mean (+0.1σ) while
+  its within-run spread grows 14 times and its lag-1 autocorrelation turns from −0.19 to −0.95:
+  it flips sign every sample, and averaging cancels it.
+- PCA T² alone is the weakest here: with 31 components it is spread thin, and fault 4 is visible
+  in SPE (99.9%) but not in T² (38.7%). PCA uses mean/standard deviation scaling; Shewhart and EWMA
+  use median/MAD.
+- No setting was tuned: λ = 0.2 and 90% of variance are textbook defaults. Tuning them belongs on
+  the faulty training runs (`lotwatch tep-download --all`), never on these testing runs.
 
 ## How it works
 
@@ -122,7 +177,8 @@ flowchart LR
 | `verify.py` | Compares defects in flagged lots with unflagged peers |
 | `evaluate.py` | Detection, delay, false alarms and triage accuracy |
 | `tep.py` | Downloads, checks and converts the Tennessee Eastman data |
-| `tep_evaluate.py` | Scores the SPC rules on Tennessee Eastman testing runs |
+| `detectors.py` | Shewhart, EWMA and PCA (T², SPE) statistics, and thresholds for a set false alarm rate |
+| `tep_evaluate.py` | Scores the SPC rules and the detectors on Tennessee Eastman testing runs |
 
 Design choices: limits come from a fixed baseline period; no result depends on later data (tested);
 rerunning a cycle opens no duplicate alerts (tested); a failing line does not stop the others
@@ -140,6 +196,7 @@ and replace `SyntheticSource` in `pipeline.py`.
 - [ ] Smaller and overlapping faults, so the benchmark gets harder
 - [ ] Alert-level precision, and fewer false alarms (EWMA or CUSUM)
 - [x] Tennessee Eastman Process adapter
+- [x] EWMA and PCA (T², SPE) compared at the same false alarm rate on TEP
 - [ ] LLM agent that investigates an alert, scored with the same harness
 - [ ] Causal methods compared with the current association-based triage
 

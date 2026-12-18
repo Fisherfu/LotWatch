@@ -19,6 +19,12 @@ def main() -> None:
     p_tep.add_argument("--data", default="data/tep")
     p_tep.add_argument("--runs", type=int, default=None, help="first N runs per fault (all)")
     p_tep.add_argument("--rules", default="1,2,5", help="Nelson rules, comma-separated")
+    p_cmp = sub.add_parser("tep-compare", help="compare detectors at one false alarm rate")
+    p_cmp.add_argument("--data", default="data/tep")
+    p_cmp.add_argument("--runs", type=int, default=None, help="first N runs per fault (all)")
+    p_cmp.add_argument("--far", type=float, default=0.01, help="false alarm rate per sample")
+    p_cmp.add_argument("--lam", type=float, default=0.2, help="EWMA smoothing weight")
+    p_cmp.add_argument("--explained", type=float, default=0.9, help="PCA variance kept")
     p_dl = sub.add_parser("tep-download", help="download and check the Tennessee Eastman data")
     p_dl.add_argument("--data", default="data/tep")
     p_dl.add_argument("--all", action="store_true", help="include faulty training (~0.5 GB)")
@@ -47,6 +53,15 @@ def main() -> None:
         rules = tuple(int(r) for r in args.rules.split(","))
         for table in tep_evaluate(args.data, args.runs, rules):
             print(table.round(4).to_string(index=False), end="\n\n")
+    elif args.command == "tep-compare":
+        from .tep_evaluate import compare
+        overall, detection, delay = compare(args.data, args.far, args.runs, args.lam,
+                                            args.explained)
+        print(overall.round(4).to_string(index=False), end="\n\n")
+        print("Detection rate (share of samples alarmed after onset)")
+        print(detection.round(3).to_string(index=False), end="\n\n")
+        print("Median delay to first alarm after onset (minutes)")
+        print(delay.to_string(index=False))
     else:
         import uvicorn
 
