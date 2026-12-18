@@ -1,0 +1,60 @@
+# Third fictional line: the three emailed alert kinds, on 200 days of history.
+# It needs longer history than DEMO-A and DEMO-B: its limits look back 90 days.
+code = "DEMO-C"
+seed = 11
+n_lots = 2400             # one lot every 2 hours: 200 days
+baseline_lots = 60        # per part: lots used to estimate limits (SPC "Phase I")
+nelson_rules = [1, 2, 5]
+cooldown_hours = 48
+machines = ["M1", "M2", "M3"]
+defect_codes = ["SHORT_SHOT", "FLASH", "SCRATCH"]
+
+# Only conditions a stable process rarely meets send mail. Nelson rule hits stay on the
+# dashboard as series and feed the drift check, but open no alerts of their own.
+alert_kinds = ["high_risk", "drift", "yield"]
+high_risk_tail = 0.01
+high_risk_window_days = 90
+high_risk_min_lots = 200   # at least 2 / high_risk_tail
+drift_window_days = 30
+drift_min_increase = 0.10
+drift_min_metrics = 3
+drift_min_lots = 20
+drift_cooldown_days = 14
+yield_window_days = 90
+sbl_min_units = 10
+
+[material]
+name = "resin"
+property = "melt_index"
+
+[parts.P-100]
+part_weight_g = 20.0
+wall_mm = 2.00
+coat_um = 30.0
+mold_temp_c = 210.0
+oven_temp_c = 140.0
+
+[parts.P-200]
+part_weight_g = 24.0
+wall_mm = 2.40
+coat_um = 34.0
+mold_temp_c = 222.0
+oven_temp_c = 146.0
+
+[parts.P-300]
+part_weight_g = 28.0
+wall_mm = 2.80
+coat_um = 38.0
+mold_temp_c = 234.0
+oven_temp_c = 152.0
+
+[[stations]]
+code = "MOLD"
+metrics = ["part_weight_g", "wall_mm"]
+params = ["mold_temp_c"]
+uses_material = true
+
+[[stations]]
+code = "COAT"
+metrics = ["coat_um"]
+params = ["oven_temp_c"]

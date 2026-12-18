@@ -44,8 +44,11 @@ def main() -> None:
         if any("error" in r for r in reports):
             raise SystemExit(1)
     elif args.command == "evaluate":
-        from .evaluate import evaluate
-        for table in evaluate(load_lines(args.configs)[args.line], args.seeds):
+        from .evaluate import evaluate, evaluate_alerts
+        cfg = load_lines(args.configs)[args.line]
+        tables = evaluate(cfg, args.seeds) if "spc" in cfg.alert_kinds \
+            else evaluate_alerts(cfg, args.seeds)
+        for table in tables:
             print(table.round(4).to_string(index=False), end="\n\n")
     elif args.command == "rules-evaluate":
         from .evaluate import evaluate_rules

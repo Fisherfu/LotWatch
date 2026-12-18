@@ -102,3 +102,71 @@ def evaluate_rules(seeds: int = 30) -> tuple[pd.DataFrame, pd.DataFrame]:
                        "wrong_sign_per_seed": float((accepted & useful & ~right).sum() / seeds)})
     return survive, pd.DataFrame(scores)
 
+
+def _rank_zone_rate(cfg: LineConfig, data) -> float:
+    """Share of lots a rank-based signal would flag on a line with no faults.
+
+    The signal: the lot ranks in the top third of its part's last `high_risk_window_days`.
+    It is a rank, so it flags about a third of a stable process; kept as a reference only.
+    """
+    df = data.measurements.merge(data.lots, on="lot_id").sort_values(["finished_at", "lot_id"])
+    window = pd.Timedelta(days=cfg.high_risk_window_days)
+    flags = []
+    for _, g in df.groupby(["metric", "part"]):
+        t, v = g["finished_at"].to_numpy(), g["value"].to_numpy(float)
+        starts = np.searchsorted(t, t - window, side="left")
+        ends = np.searchsorted(t, t, side="left")
+        flags += [(v[s:e] < v[i]).mean() > 2 / 3 for i, (s, e) in enumerate(zip(starts, ends))
+                  if e - s >= cfg.high_risk_min_lots]
+    return float(np.mean(flags))
+
+
+def evaluate_alerts(cfg: LineConfig, seeds: int = 30) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Each alert kind of a line against the injected faults, and on a line with none.
+
+    Returns (per kind and fault: share of seeds detected and median delay; per kind: alerts
+    opened per 30 days on a fault-free line, after merging and cooldown).
+    """
+    window = pd.Timedelta(days=cfg.drift_window_days)
+    detail, quiet = [], []
+    for s in range(seeds):
+        source = SyntheticSource(cfg, 1000 + s)
+        data = source.fetch()
+        events = run(cfg, data).events
+        finished = data.lots.set_index("lot_id")["finished_at"]
+        order = {lot: i for i, lot in enumerate(data.lots["lot_id"])}
+        for fault_id, t in source.truth.groupby("fault_id"):
+            metric, cause = t["metric"].iloc[0], t["cause"].iloc[0]
+            start, stop = finished[t["lot_id"].iloc[0]], finished[t["lot_id"].iloc[-1]]
+            for kind in cfg.alert_kinds:
+                e = events[events["kind"] == kind]
+                if kind == "drift":  # about a station and a period, not a lot
+                    hits = e[(e["subject"] == cfg.station_of(metric).code)
+                             & e["finished_at"].between(start, stop + window)]
+                    delay = (hits["finished_at"].min() - start) / pd.Timedelta(days=1)
+                    unit = "days"
+                else:
+                    hits = e[e["lot_id"].isin(t["lot_id"])]
+                    if kind != "yield":
+                        hits = hits[hits["subject"] == metric]
+                    delay = (min(order[x] for x in hits["lot_id"]) - order[t["lot_id"].iloc[0]]
+                             if len(hits) else None)
+                    unit = "lots"
+                detail.append({"kind": kind, "fault": cause, "detected": len(hits) > 0,
+                               "delay": delay if len(hits) else None, "delay_unit": unit})
+        clean = SyntheticSource(cfg, 1000 + s, faults=False).fetch()
+        clean_events = run(cfg, clean).events
+        with tempfile.TemporaryDirectory() as tmp:  # merge and cool down as production does
+            store = Store(Path(tmp) / "eval.sqlite")
+            ingest(cfg, store, clean_events)
+            alerts = pd.DataFrame(store.alerts())
+        days = (clean.lots["finished_at"].max() - clean.lots["finished_at"].min()).days
+        for kind in cfg.alert_kinds:
+            opened = int((alerts["kind"] == kind).sum()) if len(alerts) else 0
+            quiet.append({"kind": kind, "alerts_per_30_days": opened / days * 30})
+        quiet.append({"kind": "rank zone (reference)", "lots_flagged": _rank_zone_rate(cfg, clean)})
+    df = pd.DataFrame(detail)
+    found = (df.groupby(["kind", "fault"])
+             .agg(detected=("detected", "mean"), median_delay=("delay", "median"),
+                  delay_unit=("delay_unit", "first")).reset_index())
+    return found, pd.DataFrame(quiet).groupby("kind").mean().reset_index()

@@ -15,7 +15,7 @@ MIN_CONTROLS = 5
 
 
 def verify_alerts(store: Store, data: LineData) -> int:
-    """Compare flagged SPC lots with unflagged lots of the same part and period.
+    """Compare flagged lots with unflagged lots of the same part and period.
 
     Yield alerts are skipped: they are triggered by defects, so testing them on
     defects would be circular.
@@ -23,7 +23,7 @@ def verify_alerts(store: Store, data: LineData) -> int:
     rate = data.defects.groupby("lot_id")["units"].sum()
     lots = data.lots.set_index("lot_id")
     rate = (rate / lots["qty"]).reindex(lots.index)
-    alerts = [a for a in store.alerts() if a["kind"] == "spc"]
+    alerts = [a for a in store.alerts() if a["kind"] != "yield"]
     flagged_anywhere = {lot for a in alerts for lot in a["lots"]}
     now, done = lots["finished_at"].max(), 0
     for a in alerts:

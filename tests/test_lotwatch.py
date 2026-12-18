@@ -94,8 +94,9 @@ def test_one_line_failing_does_not_stop_the_next(tmp_path, monkeypatch):
                 raise ConnectionError("source down")
             return super().fetch()
     monkeypatch.setattr(pipeline, "SyntheticSource", Broken)
-    a, b = pipeline.run_all(load_lines(CONFIGS), tmp_path)
-    assert a["error"] == "source down" and b["opened"] > 0
+    first, *rest = pipeline.run_all(load_lines(CONFIGS), tmp_path)
+    assert first["error"] == "source down"
+    assert rest and all(r["opened"] > 0 for r in rest)
 
 
 def test_api(tmp_path):

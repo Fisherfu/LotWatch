@@ -16,11 +16,12 @@ table{border-collapse:collapse;width:100%;margin:8px 0 18px}td,th{text-align:lef
 @media(max-width:800px){main{grid-template-columns:1fr}#list{max-height:260px}}
 </style></head><body>
 <header><h1>LotWatch</h1><label>Line <select id="line"></select></label>
-<label>Show <select id="kind"><option value="spc">Process alerts</option><option value="yield">Yield alerts</option></select></label>
+<label>Show <select id="kind"></select></label>
 <span class="mute" id="sync"></span><span class="mute">Synthetic data</span></header>
 <main><div id="list"></div><section id="detail">Loading…</section></main>
 <script>
 const $=id=>document.getElementById(id);let alerts=[];
+const KINDS={high_risk:'High-risk lots',drift:'Process drift',yield:'Yield alerts',spc:'Process alerts'};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error((await r.json()).detail);return r.json()};
 function chart(rows,flagged){
@@ -33,7 +34,7 @@ function chart(rows,flagged){
 async function show(a,btn){
  document.querySelectorAll('#list button').forEach(b=>b.setAttribute('aria-pressed',b===btn));
  let h=`<h2>${esc(a.subject)} on ${esc(a.part)}</h2><div class="mute">${esc(a.reason)} · first lot ${esc(a.first_lot)} · ${a.lots.length} lots · ${esc(a.status)}</div>`;
- if(a.kind==='spc'){const q=new URLSearchParams({part:a.part,metric:a.subject});
+ if(a.kind==='spc'||a.kind==='high_risk'){const q=new URLSearchParams({part:a.part,metric:a.subject});
   h+=chart(await get(`/api/lines/${$('line').value}/series?${q}`),a.lots);
   h+='<h3>Where to look first</h3><table>'+a.findings.map(f=>`<tr><td>${esc(f.cause)}</td><td class="${f.verdict}">${esc(f.verdict)}</td><td>${esc(f.evidence)}</td></tr>`).join('')+'</table>'}
  else h+='<h3>Lots</h3><p>'+a.lots.map(esc).join(', ')+'</p>';
@@ -42,7 +43,7 @@ async function show(a,btn){
 function render(){const s=alerts.filter(a=>a.kind===$('kind').value).sort((a,b)=>b.lots.length-a.lots.length);$('list').innerHTML='';
  if(!s.length){$('detail').textContent='No alerts.';return}
  s.forEach((a,i)=>{const b=document.createElement('button');b.innerHTML=`<b>${esc(a.subject)}</b> · ${esc(a.part)}<br><span class="mute">${a.opened_at.slice(0,16)} · ${a.lots.length} lots</span>`;b.onclick=()=>show(a,b);$('list').append(b);if(!i)show(a,b)})}
-async function load(){try{const d=await get(`/api/lines/${$('line').value}/alerts`);alerts=d.alerts;$('sync').textContent='Last cycle '+d.synced_at;render()}catch(e){$('detail').textContent=e.message+' Retrying…';setTimeout(load,2000)}}
+async function load(){try{const d=await get(`/api/lines/${$('line').value}/alerts`);alerts=d.alerts;const cur=$('kind').value,kinds=Object.keys(KINDS).filter(k=>alerts.some(a=>a.kind===k));$('kind').innerHTML=kinds.map(k=>`<option value="${k}">${KINDS[k]}</option>`).join('');if(kinds.includes(cur))$('kind').value=cur;$('sync').textContent='Last cycle '+d.synced_at;render()}catch(e){$('detail').textContent=e.message+' Retrying…';setTimeout(load,2000)}}
 $('line').onchange=load;$('kind').onchange=render;
 get('/api/lines').then(l=>{$('line').innerHTML=l.map(x=>`<option>${esc(x.code)}</option>`).join('');load()});
 </script></body></html>

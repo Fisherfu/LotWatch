@@ -46,6 +46,42 @@ lotwatch tep-evaluate   # downloads ~0.9 GB of TEP data on first use, then score
 any lot inside it is flagged, so a few detections may be chance. On the two
 demo lines, 22 of 42 process alerts are false alarms; reducing them is the main open problem.
 
+## Three alert kinds that send mail
+
+Only conditions a stable process rarely meets should reach an inbox. The `DEMO-C` line (200 days,
+so a 90-day look-back fits) opens alerts of three kinds; Nelson rule hits stay on the dashboard
+and feed the drift check. Every threshold lives in `configs/demo_line_c.toml`.
+
+| Kind | Fires when | Meant to trigger |
+|---|---|---|
+| High-risk lot | A lot's measurement falls in the outer 1% (both tails) of the same part's lots finished in the last 90 days | Extra sampling, not a verdict |
+| Process drift | A station's share of out-of-control measurements for one part rises 10 points, last 30 days vs the 30 before, with every metric (up to 3) worse; once per 14 days | Checking machines and material |
+| Yield (SYL, SBL) | Lot yield below its part's −3σ, or one defect code above +3σ and 10 units over, against the last 90 days after one 3σ trim | Holding the lot for re-inspection |
+
+30 seeds, reproduced with `lotwatch evaluate --line DEMO-C`:
+
+| Kind | Bad material lot | Parameter step | Gradual machine wear | Alerts per 30 days, no faults |
+|---|---|---|---|---|
+| High-risk lot | 100%, 0 lots | 100%, 0 lots | 100%, 74.5 lots | 7.3 |
+| Process drift | 0% | 0% | 100%, 25.0 days | 0 |
+| Yield (SYL, SBL) | 100%, 0 lots | 100%, 0 lots | 100%, 138 lots | 1.4 |
+
+Cells give the share of seeds detected and the median delay from the fault's first lot.
+
+- **Each kind covers a different fault.** Drift misses the short faults: 25 to 45 lots, split
+  over three parts, are too few to raise a 30-day rate by 10 points. It is the only kind that
+  reports the worn machine as a station trend rather than lot by lot.
+- **High-risk lots fire 7.3 times a month on a line with no faults, by design**: the outer 1% of
+  a stable process is still 1% of lots. That is why it asks for extra sampling, not action.
+  Quantiles use Weibull positions: the default positions flagged about 1.4% instead of 1%.
+- **A rank-based signal is not evidence.** Flagging lots in the top third of their recent
+  history marks 33.4% of a stable line's lots, whatever happens. It stays off the mail list.
+- Drift can still fire without a fault. On the demo seed of `DEMO-C` it fires three times on a
+  fault-free run: limits come from each part's first 60 lots, which see only two or three
+  material lots, so they understate material-to-material spread (σ 0.079 against 0.097 for
+  part weight). It fired on none of 60 other seeds. The faults are large (3.5σ to 5σ), so the
+  detection rates are optimistic.
+
 ## Gating monitoring rules
 
 A rule such as "mould temperature drives part weight" decides where triage looks first, so a
@@ -209,7 +245,7 @@ flowchart LR
 | Module | Purpose |
 |---|---|
 | `spc.py` | Median/MAD limits, Nelson rules 1, 2, 3 and 5, trimmed mean and deviation |
-| `engine.py` | Per-part scoring, statistical yield limit (SYL) and statistical bin limit (SBL) |
+| `engine.py` | Per-part scoring; Nelson, high-risk, drift, and SYL/SBL events (fixed or rolling) |
 | `alerts.py` | Merging, cooldown, status transitions, notification |
 | `triage.py` | Ranks likely causes using past data only |
 | `verify.py` | Compares defects in flagged lots with unflagged peers |
@@ -237,6 +273,7 @@ and replace `SyntheticSource` in `pipeline.py`.
 - [x] Tennessee Eastman Process adapter
 - [x] EWMA and PCA (T², SPE) compared at the same false alarm rate on TEP
 - [x] Rule gates: false discovery rate, stability over time, within-part effect
+- [x] High-risk, drift and rolling yield alerts, scored on their own fault-free false alarms
 - [ ] LLM agent that investigates an alert, scored with the same harness
 - [ ] Causal methods compared with the current association-based triage
 

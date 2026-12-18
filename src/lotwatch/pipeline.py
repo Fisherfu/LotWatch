@@ -15,6 +15,7 @@ from .triage import triage_alert
 from .verify import verify_alerts
 
 log = logging.getLogger("lotwatch")
+TRIAGED_KINDS = ("spc", "high_risk")  # alerts about one metric of one lot
 
 
 def store_for(cfg: LineConfig, folder: str | Path) -> Store:
@@ -30,7 +31,7 @@ def run_cycle(cfg: LineConfig, source: DataSource, store: Store, notifier: Notif
     # Re-triage whenever an alert gains lots: slow drifts only show their cause over time.
     for alert_id in touched:
         alert = store.alerts(alert_id)[0]
-        if alert["kind"] == "spc":
+        if alert["kind"] in TRIAGED_KINDS:
             found = triage_alert(cfg, data, result.series, alert["lots"],
                                  alert["subject"])
             with store.connect() as db:
