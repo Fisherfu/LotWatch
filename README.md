@@ -38,8 +38,11 @@ lotwatch tep-evaluate   # downloads ~0.9 GB of TEP data on first use, then score
 | Parameter step change | 0 lots | 100% | 100% |
 | Gradual wear on one machine | 32.5 lots | 3% | 100% |
 
-- Differences between parts hide real shifts when all parts share one set of limits.
+- Differences between parts hide real shifts when all parts share one set of limits (figure
+  below; redraw with `python scripts/demo_figures.py`).
 - Slow wear is detected before its cause is visible, so triage runs again as an alert grows.
+
+![All parts on one set of limits catch none of a parameter step's 45 lots; each part on its own limits catches 44](docs/parts_hide_shift.png)
 
 **Read these numbers with care.** The faults are large (3.5 to 5 sigma) and cleanly separated, so
 100% reflects an easy benchmark, not expected factory performance. A fault counts as detected when
@@ -230,6 +233,8 @@ equal terms. Detection rate, share of samples alarmed after the onset:
   the faulty training runs (`lotwatch tep-download --all`), never on these testing runs.
 
 ## How it works
+
+Diagrams of context, data flow, entities, alert lifecycle and one cycle: [docs/design.md](docs/design.md).
 
 ```mermaid
 flowchart LR
