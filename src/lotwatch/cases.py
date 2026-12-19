@@ -165,3 +165,21 @@ def as_of(data: LineData, lot_id: str) -> LineData:
         defects=data.defects[data.defects["lot_id"].isin(keep)],
         materials=data.materials[data.materials["material_lot"].isin(lots["material_lot"])],
     )
+
+
+def find(lines: dict[str, LineConfig], case_id: str):
+    """(Case, Truth, data up to the asked lot, scored series up to it) for one case id."""
+    scenario, _, index = case_id.rpartition("-")
+    if scenario not in SCENARIOS or not index.isdigit():
+        raise KeyError(f"unknown case {case_id!r}")
+    seed = FIRST_SEED
+    for name, (count, _, _) in SCENARIOS.items():
+        if name == scenario:
+            if int(index) >= count:
+                raise KeyError(f"unknown case {case_id!r}")
+            case, truth, data, result = build(lines, scenario, int(index), seed + int(index))
+            seen = as_of(data, case.lot_id)
+            return case, truth, seen, result.series[
+                result.series["lot_id"].isin(seen.lots["lot_id"])]
+        seed += count
+    raise KeyError(case_id)

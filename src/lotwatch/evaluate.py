@@ -190,12 +190,15 @@ def triage_whole_alert(cfg: LineConfig, case, data, series: pd.DataFrame) -> str
 INVESTIGATORS = {"triage (asked lot)": triage_first, "triage (whole alert)": triage_whole_alert}
 
 
-def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None
+def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None,
+                   split: str | None = None
                    ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Score investigators on cases with a known cause.
 
     An investigator is `f(cfg, case, data, series) -> answer`, one of `cases.ANSWERS`. It gets
     the line's data and scored series only up to the lot the question is asked at.
+
+    `split` keeps only "dev" or "test" cases.
 
     Returns (accuracy per scenario, accuracy per split, every answer).
     """
@@ -204,6 +207,8 @@ def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None
     investigators = investigators or INVESTIGATORS
     rows = []
     for case, truth, data, result in cases or all_cases(lines):
+        if split and truth.split != split:
+            continue
         cfg = lines[case.line]
         seen = as_of(data, case.lot_id)
         series = result.series[result.series["lot_id"].isin(seen.lots["lot_id"])]
@@ -225,3 +230,27 @@ def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None
     by_split = answers.pivot_table(index="split", columns="investigator", values="correct",
                                    aggfunc="mean").reset_index()
     return by_scenario, by_split, answers
+
+
+def agent_stats(records) -> pd.DataFrame:
+    """How an agent worked, per run: tool use, mistakes, unsupported claims, tokens, time."""
+    df = pd.DataFrame([{
+        "tool_calls": len(r.tool_calls), "tool_errors": r.tool_errors,
+        "text_tool_calls": r.text_tool_calls, "bad_final": r.bad_final,
+        "evidence": len(r.evidence), "unsupported": len(r.unsupported),
+        "context_full": r.context_full,
+        "prompt_tokens": r.prompt_tokens, "output_tokens": r.output_tokens,
+        "seconds": r.seconds} for r in records])
+    return pd.DataFrame([{
+        "cases": len(df),
+        "mean_tool_calls": df["tool_calls"].mean(),
+        "tool_errors_per_case": df["tool_errors"].mean(),
+        "text_tool_calls_per_case": df["text_tool_calls"].mean(),
+        "bad_final_share": df["bad_final"].mean(),
+        "context_full_share": df["context_full"].mean(),
+        "cases_with_unsupported_claim": (df["unsupported"] > 0).mean(),
+        "unsupported_share_of_evidence": df["unsupported"].sum() / max(df["evidence"].sum(), 1),
+        "mean_prompt_tokens": df["prompt_tokens"].mean(),
+        "mean_output_tokens": df["output_tokens"].mean(),
+        "median_seconds": df["seconds"].median(),
+    }])

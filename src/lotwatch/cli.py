@@ -21,6 +21,22 @@ def main() -> None:
     p_cases = sub.add_parser("cases-evaluate",
                              help="score triage on investigation cases with a known cause")
     p_cases.add_argument("--answers", help="also write every answer to this CSV file")
+    p_agent = sub.add_parser("agent-evaluate",
+                             help="score the LLM agent and triage on investigation cases")
+    p_agent.add_argument("--model", default="qwen3:4b-instruct", help="Ollama model name")
+    p_agent.add_argument("--host", default="http://127.0.0.1:11434")
+    p_agent.add_argument("--think", action="store_true", help="let the model reason first")
+    p_agent.add_argument("--ctx", type=int, default=8192, help="context window, tokens")
+    p_agent.add_argument("--temperature", type=float, default=0.0)
+    p_agent.add_argument("--split", choices=["dev", "test"], default="dev")
+    p_agent.add_argument("--out", help="write every run (JSON lines) to this file")
+    p_inv = sub.add_parser("investigate", help="run the LLM agent on one case and show it")
+    p_inv.add_argument("case", help="case id, e.g. parameter_with_decoy-01")
+    p_inv.add_argument("--model", default="qwen3:4b-instruct")
+    p_inv.add_argument("--host", default="http://127.0.0.1:11434")
+    p_inv.add_argument("--think", action="store_true")
+    p_inv.add_argument("--ctx", type=int, default=8192, help="context window, tokens")
+    p_inv.add_argument("--temperature", type=float, default=0.0)
     p_tep = sub.add_parser("tep-evaluate", help="score the SPC rules on Tennessee Eastman data")
     p_tep.add_argument("--data", default="data/tep")
     p_tep.add_argument("--runs", type=int, default=None, help="first N runs per fault (all)")
@@ -64,6 +80,50 @@ def main() -> None:
         print(by_split.round(3).to_string(index=False))
         if args.answers:
             answers.to_csv(args.answers, index=False)
+    elif args.command == "agent-evaluate":
+        import dataclasses
+
+        from .agent import Agent, OllamaChat
+        from .evaluate import INVESTIGATORS, agent_stats, evaluate_cases
+        agent = Agent(OllamaChat(args.model, args.host, args.think, args.ctx, args.temperature))
+        if args.out:
+            open(args.out, "w").close()
+
+        def logged(cfg, case, data, series):  # write each run as it ends: long runs can die
+            record = agent.investigate(cfg, case, data, series)
+            print(f"{len(agent.records):>3} {case.case_id}: {record.cause} "
+                  f"({record.seconds:.0f} s)", flush=True)
+            if args.out:
+                with open(args.out, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(dataclasses.asdict(record), ensure_ascii=False) + "\n")
+            return record.cause
+
+        by_scenario, by_split, _ = evaluate_cases(
+            load_lines(args.configs), {**INVESTIGATORS, f"agent {args.model}": logged},
+            split=args.split)
+        print(by_scenario.round(3).to_string(index=False), end="\n\n")
+        print(by_split.round(3).to_string(index=False), end="\n\n")
+        print(agent_stats(agent.records).round(3).T.to_string(header=False))
+    elif args.command == "investigate":
+        from .agent import Agent, OllamaChat
+        from .cases import find
+        lines = load_lines(args.configs)
+        case, truth, seen, series = find(lines, args.case)
+        record = Agent(OllamaChat(args.model, args.host, args.think, args.ctx, args.temperature)).investigate(
+            lines[case.line], case, seen, series)
+        for call in record.tool_calls:
+            print(f"> {call['name']}({json.dumps(call['args'])})")
+            print(call.get("result") or f"Error: {call['error']}", end="\n\n")
+        print(f"Answer: {record.cause} (truth: {truth.cause}, {truth.split} case)")
+        for item in record.evidence:
+            print(f"- [{item.get('tool')}] {item.get('claim')}")
+        print(record.summary)
+        if record.unsupported:
+            print("Unsupported:", *record.unsupported, sep="\n- ")
+        if record.context_full:
+            print("Warning: the context window filled up; early messages may have been dropped")
+        print(f"{record.seconds:.0f} s, {record.prompt_tokens} prompt and "
+              f"{record.output_tokens} output tokens")
     elif args.command == "tep-download":
         from .tep import FILES, download
         names = [n for n in FILES if args.all or n != "faulty_training"]
