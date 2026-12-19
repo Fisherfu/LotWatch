@@ -6,6 +6,15 @@ Config-driven process monitoring for manufacturing lots: robust SPC limits, yiel
 triage, after-the-fact verification, and an evaluation harness that scores all of it against
 faults with known causes.
 
+**Why.** On a production line, drawing control charts is the easy part. The hard part is
+knowing which alarm to trust and what caused it. LotWatch is built for process and quality
+engineers who need alerts they can act on: limits set per part, alerts ranked by likely cause
+(parameter, material or machine), and every rule scored against known faults before it goes live.
+
+**At a glance** (30 seeds on the simulated line `DEMO-A`): per-part limits catch 100% of injected
+faults, versus 23% when all parts share one set of limits; bad material lots and parameter steps
+are flagged at the first lot with the correct cause. See [Results](#results) for caveats.
+
 **All data is simulated.** The demo production lines, parts and stations are fictional; the
 Tennessee Eastman Process data is a public simulated benchmark ([source and terms](docs/data/TEP.md)).
 
