@@ -170,3 +170,58 @@ def evaluate_alerts(cfg: LineConfig, seeds: int = 30) -> tuple[pd.DataFrame, pd.
              .agg(detected=("detected", "mean"), median_delay=("delay", "median"),
                   delay_unit=("delay_unit", "first")).reset_index())
     return found, pd.DataFrame(quiet).groupby("kind").mean().reset_index()
+
+
+def _triage_answer(findings: list[dict]) -> str:
+    top = findings[0]
+    return top["cause"] if top["verdict"] == "suspect" else "none"
+
+
+def triage_first(cfg: LineConfig, case, data, series: pd.DataFrame) -> str:
+    """Rule-based triage of the lot the question is asked at."""
+    return _triage_answer(triage(cfg, data, series, case.lot_id, case.metric))
+
+
+def triage_whole_alert(cfg: LineConfig, case, data, series: pd.DataFrame) -> str:
+    """Rule-based triage of every lot of the alert so far, by majority."""
+    return _triage_answer(triage_alert(cfg, data, series, list(case.alert_lots), case.metric))
+
+
+INVESTIGATORS = {"triage (asked lot)": triage_first, "triage (whole alert)": triage_whole_alert}
+
+
+def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None
+                   ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Score investigators on cases with a known cause.
+
+    An investigator is `f(cfg, case, data, series) -> answer`, one of `cases.ANSWERS`. It gets
+    the line's data and scored series only up to the lot the question is asked at.
+
+    Returns (accuracy per scenario, accuracy per split, every answer).
+    """
+    from .cases import ANSWERS, all_cases, as_of
+
+    investigators = investigators or INVESTIGATORS
+    rows = []
+    for case, truth, data, result in cases or all_cases(lines):
+        cfg = lines[case.line]
+        seen = as_of(data, case.lot_id)
+        series = result.series[result.series["lot_id"].isin(seen.lots["lot_id"])]
+        for name, investigate in investigators.items():
+            answer = investigate(cfg, case, seen, series)
+            if answer not in ANSWERS:
+                raise ValueError(f"{name} answered {answer!r} on {case.case_id}")
+            rows.append({"case": case.case_id, "split": truth.split,
+                         "scenario": truth.scenario, "cause": truth.cause,
+                         "investigator": name, "answer": answer,
+                         "correct": answer == truth.cause})
+    answers = pd.DataFrame(rows)
+    order = list(dict.fromkeys(answers["scenario"]))
+    by_scenario = (answers.pivot_table(index="scenario", columns="investigator",
+                                       values="correct", aggfunc="mean", sort=False)
+                   .reindex(order).reset_index())
+    by_scenario.insert(1, "cases", answers.groupby("scenario")["case"].nunique()
+                       .reindex(order).to_numpy())
+    by_split = answers.pivot_table(index="split", columns="investigator", values="correct",
+                                   aggfunc="mean").reset_index()
+    return by_scenario, by_split, answers

@@ -24,6 +24,9 @@ class Fault:
     start: int
     stop: int
     size: float  # peak shift, in sigma of the metric
+    # False: a decoy. The cause leaves its trace (a parameter step, an unusual material lot)
+    # but the metric does not move and no lot is labelled.
+    effect: bool = True
 
 
 def plan_faults(n_lots: int) -> list[Fault]:
@@ -40,10 +43,14 @@ def plan_faults(n_lots: int) -> list[Fault]:
 
 
 class SyntheticSource:
-    def __init__(self, cfg: LineConfig, seed: int | None = None, faults: bool = True):
+    def __init__(self, cfg: LineConfig, seed: int | None = None,
+                 faults: bool | list[Fault] = True):
+        """`faults`: True for the standard plan, False for none, or a list to inject."""
         self.cfg = cfg
         self.seed = cfg.seed if seed is None else seed
-        self.faults = plan_faults(cfg.n_lots) if faults else []
+        if isinstance(faults, bool):
+            faults = plan_faults(cfg.n_lots) if faults else []
+        self.faults = list(faults)
         self.truth = pd.DataFrame(columns=["lot_id", "fault_id", "cause", "metric"])
 
     def fetch(self) -> LineData:
@@ -70,8 +77,9 @@ class SyntheticSource:
             elif f.cause == "parameter":
                 param = cfg.station_of(f.metric).params[0]
                 shift[param][hit] += 6.0
-            shift[f.metric][hit] += size[hit]
-            truth += [(lot, f.fault_id, f.cause, f.metric) for lot in lot_ids[hit]]
+            if f.effect:
+                shift[f.metric][hit] += size[hit]
+                truth += [(lot, f.fault_id, f.cause, f.metric) for lot in lot_ids[hit]]
         self.truth = pd.DataFrame(truth, columns=self.truth.columns)
 
         def column(name: str, extra=0.0) -> np.ndarray:

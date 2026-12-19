@@ -18,6 +18,9 @@ def main() -> None:
     p_rules = sub.add_parser("rules-evaluate",
                              help="score the rule gates on candidates with a known answer")
     p_rules.add_argument("--seeds", type=int, default=30)
+    p_cases = sub.add_parser("cases-evaluate",
+                             help="score triage on investigation cases with a known cause")
+    p_cases.add_argument("--answers", help="also write every answer to this CSV file")
     p_tep = sub.add_parser("tep-evaluate", help="score the SPC rules on Tennessee Eastman data")
     p_tep.add_argument("--data", default="data/tep")
     p_tep.add_argument("--runs", type=int, default=None, help="first N runs per fault (all)")
@@ -54,6 +57,13 @@ def main() -> None:
         from .evaluate import evaluate_rules
         for table in evaluate_rules(args.seeds):
             print(table.round(3).to_string(index=False), end="\n\n")
+    elif args.command == "cases-evaluate":
+        from .evaluate import evaluate_cases
+        by_scenario, by_split, answers = evaluate_cases(load_lines(args.configs))
+        print(by_scenario.round(3).to_string(index=False), end="\n\n")
+        print(by_split.round(3).to_string(index=False))
+        if args.answers:
+            answers.to_csv(args.answers, index=False)
     elif args.command == "tep-download":
         from .tep import FILES, download
         names = [n for n in FILES if args.all or n != "faulty_training"]

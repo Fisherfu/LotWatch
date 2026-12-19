@@ -132,6 +132,35 @@ A rule counts as right only if it is real, large enough to act on, and points th
   which a coin-flip model puts at 6 in 32 (19%). These make up all the false rules left.
 - Gates are run on history before the rules go live, never on the period they then monitor.
 
+## Investigation cases
+
+Triage is perfect on the demo faults, so they cannot show whether a smarter investigator
+helps. `cases.py` builds 72 harder cases. Each is one SPC alert, asked about at one lot, with a
+known answer: material, parameter, machine, or none. The investigator sees only data up to that
+lot (tested). A third of the cases (26) are for building and tuning; the other 46 are kept for
+the final score.
+
+| Scenario | Cases | Rule-based triage correct |
+|---|---|---|
+| Bad material lot | 8 | 100% |
+| Mould temperature step | 8 | 100% |
+| Wear on one machine, asked at its first flagged lot | 8 | 0% |
+| Same wear, asked at its eighth flagged lot | 8 | 62.5% |
+| Bad material lot, plus a harmless temperature step 8 to 15 lots earlier | 12 | 58.3% |
+| Temperature step, plus a harmless unusual material lot 8 to 15 lots earlier | 12 | 33.3% |
+| No fault: an alert from noise alone | 16 | 100% (answers "none") |
+| **Build / final split** | 26 / 46 | 65.4% / 67.4% |
+
+`lotwatch cases-evaluate` reproduces this table.
+
+- **Decoys fool triage about half the time.** It checks each cause at the asked lot only, so
+  both the real cause and the decoy look 6σ off. The data does tell them apart: the decoy began
+  8 to 15 lots before the metric moved.
+- **Triage never invents a cause on a false alarm.** An investigator that does will lose points here.
+- Triaging every lot of the alert gives the same answers, because these alerts are still short
+  when the question is asked (1 to 2.5 lots on average).
+- The groups are small (8 to 16 cases), so one case moves a group's figure by 6 to 12 points.
+
 ## Tennessee Eastman Process
 
 The same Nelson rules on the Tennessee Eastman Process (Rieth et al. 2017; 500 testing runs per
@@ -264,6 +293,7 @@ flowchart LR
 | `triage.py` | Ranks likely causes using past data only |
 | `verify.py` | Compares defects in flagged lots with unflagged peers |
 | `evaluate.py` | Detection, delay, false alarms and triage accuracy |
+| `cases.py` | Investigation cases with a known cause, and the data an investigator may see |
 | `tep.py` | Downloads, checks and converts the Tennessee Eastman data |
 | `rules.py` | Three gates a candidate input-to-output rule must pass before it goes live |
 | `detectors.py` | Shewhart, EWMA and PCA (T², SPE) statistics, and thresholds for a set false alarm rate |
@@ -288,6 +318,7 @@ and replace `SyntheticSource` in `pipeline.py`.
 - [x] EWMA and PCA (T², SPE) compared at the same false alarm rate on TEP
 - [x] Rule gates: false discovery rate, stability over time, within-part effect
 - [x] High-risk, drift and rolling yield alerts, scored on their own fault-free false alarms
+- [x] Investigation cases with decoys and false alarms, scored for rule-based triage
 - [ ] LLM agent that investigates an alert, scored with the same harness
 - [ ] Causal methods compared with the current association-based triage
 
