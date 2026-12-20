@@ -1,8 +1,14 @@
 """An LLM investigation agent: a hand-written tool-calling loop around a chat model.
 
 The model reads the alert, calls tools from `tools.py`, then gives a cause with evidence. The
-final answer is forced into a JSON schema, so it is always one of `cases.ANSWERS`. Every run
-keeps a record (steps, tool errors, tokens, time) so the agent can be scored, not just tried.
+final answer is forced into a JSON schema, so it is always one of `cases.ANSWERS`. Before the
+cause, the schema makes the model fill in a check form: for each candidate cause, what it read
+off the tools. Those readings are compared with what the tools showed (`misread_checks`), which
+catches a model that ignores or misreads its own evidence. The chosen cause is then checked
+against the prompt's rules on those same readings (`tools.assess`), which catches a model that
+reads the numbers right but judges them wrong. On either problem the model is told what is
+wrong and answers again, up to `MAX_RETRIES` times; every answer is kept. Every run keeps a record (steps, tool
+errors, misreadings, tokens, time) so the agent can be scored, not just tried.
 
 Models plug in through `ChatModel`: `OllamaChat` for a local open model, and a scripted fake
 in the tests, so CI never needs a model.
@@ -20,9 +26,10 @@ import pandas as pd
 from .cases import ANSWERS, Case
 from .config import LineConfig
 from .source import LineData
-from .tools import Toolbox, ToolError
+from .tools import Toolbox, ToolError, assess
 
 MAX_TOOL_CALLS = 8
+MAX_RETRIES = 2  # answers sent back: misread checks, or a cause its own checks rule out
 
 SYSTEM = """You investigate SPC alerts on a manufacturing line. Find what caused the alert.
 
@@ -33,28 +40,54 @@ Possible causes:
 - none: the evidence supports no cause; the alert may be noise.
 
 How to investigate:
-- Use the tools. Do not guess values you have not seen in a tool result.
-- A cause must line up with the metric in time: it changes when the metric moves, and the lots
-  it touches are the lots that are off. A change that started earlier while the metric stayed
-  normal did not cause the shift.
-- One extreme lot is weak evidence. Prefer "none" to a cause the data does not support.
-- When you have enough evidence, stop calling tools and say what you found."""
+- Check every candidate with its tool: metric_history, parameter_history for each parameter,
+  material_lots if it is offered, and machine_comparison. Do not guess values you have not seen.
+- Each tool result starts with a Summary line. Rely on it; the table below it is the detail.
+- A parameter or a material lot fits only if both hold:
+  1. It is unusual at the asked lot: beyond +-3 sigma.
+  2. It started at about the same lot as the metric moved, a few lots apart at most. A change
+     that started many lots before the metric moved, while the metric stayed normal, is a
+     coincidence and not the cause.
+- A machine fits if its gap from the other machines is well over +1 sigma. Machine wear grows
+  slowly, so it has no start lot: do not apply the timing rule to a machine.
+- If several fit, pick the one with the clearest evidence. If none fits, answer none.
+- When you have checked every candidate, stop calling tools and say what you found."""
 
-FINAL = """Give your conclusion as JSON. Cite only lots and numbers that appear in the tool
-results above. In each evidence item, name the tool that showed it."""
+FINAL = """Give your conclusion as JSON. First fill in "checks", copying each value from the
+Summary line of the tool that showed it; use null for anything no tool showed. Then pick the
+cause by the rules above. Cite only lots and numbers that appear in the tool results, and in
+each evidence item name the tool that showed it."""
 
-ANSWER_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "cause": {"type": "string", "enum": list(ANSWERS)},
-        "evidence": {"type": "array", "items": {
-            "type": "object",
-            "properties": {"tool": {"type": "string"}, "claim": {"type": "string"}},
-            "required": ["tool", "claim"]}},
+
+def answer_schema(box: Toolbox) -> dict:
+    """The final answer. `checks` comes first, so the model reads before it decides."""
+    def maybe(schema: dict) -> dict:
+        return {"anyOf": [schema, {"type": "null"}]}
+
+    def obj(props: dict) -> dict:
+        return {"type": "object", "properties": props, "required": list(props)}
+
+    number, count = maybe({"type": "number"}), maybe({"type": "integer"})
+    checks = {
+        "metric_started_lots_ago": count,
+        "parameters": obj({p: obj({"asked_lot_z": number, "started_lots_ago": count})
+                           for p in box.station.params}),
+        "machine": obj({"asked_lot_machine": maybe({"type": "string",
+                                                    "enum": list(box.cfg.machines)}),
+                        "gap": number}),
+    }
+    causes = list(ANSWERS)
+    if box.station.uses_material:
+        checks["material"] = obj({"asked_lot_property_z": number, "started_lots_ago": count})
+    else:
+        causes.remove("material")  # this station uses no material: not a possible answer
+    return obj({
+        "checks": obj(checks),
+        "cause": {"type": "string", "enum": causes},
+        "evidence": {"type": "array", "items": obj({"tool": {"type": "string"},
+                                                    "claim": {"type": "string"}})},
         "summary": {"type": "string"},
-    },
-    "required": ["cause", "evidence", "summary"],
-}
+    })
 
 
 class ChatModel(Protocol):
@@ -107,6 +140,10 @@ class Record:
     text_tool_calls: int = 0      # calls written as text instead of a proper tool call
     bad_final: bool = False       # final answer did not parse; scored as "none"
     unsupported: list[str] = field(default_factory=list)
+    checks: dict = field(default_factory=dict)
+    misreads: list[str] = field(default_factory=list)  # check-form values the tools contradict
+    violations: list[str] = field(default_factory=list)  # rules the final cause breaks
+    retries: list[dict] = field(default_factory=list)  # answers sent back: cause and reasons
     prompt_tokens: int = 0
     output_tokens: int = 0
     context_full: bool = False    # some earlier messages may have been dropped
@@ -150,6 +187,65 @@ def unsupported_claims(evidence: list[dict], results: list[str]) -> list[str]:
     return bad
 
 
+def _readings(checks: dict) -> list[tuple[str, object]]:
+    """(fact key, value) for every reading in a check form, keyed as `Toolbox.facts` is."""
+    out = [("metric.started_lots_ago", checks.get("metric_started_lots_ago"))]
+    params = checks.get("parameters")
+    for name, p in (params.items() if isinstance(params, dict) else ()):
+        if isinstance(p, dict):
+            out += [(f"parameter.{name}.{k}", p.get(k))
+                    for k in ("asked_lot_z", "started_lots_ago")]
+    for group, keys in (("material", ("asked_lot_property_z", "started_lots_ago")),
+                        ("machine", ("asked_lot_machine", "gap"))):
+        if isinstance(checks.get(group), dict):
+            out += [(f"{group}.{k}", checks[group].get(k)) for k in keys]
+    return out
+
+
+def _same(shown, value) -> bool:
+    if isinstance(shown, str):
+        return shown == value
+    try:
+        return abs(float(shown) - float(value)) <= 0.051
+    except (TypeError, ValueError):
+        return False
+
+
+def misread_checks(checks: dict, facts: dict[str, set]) -> list[str]:
+    """Readings that disagree with what the tools showed.
+
+    A value no tool showed, a value that differs from every value shown (numbers may be rounded
+    to one place), and a blank where a tool did show a value all count. A tool the model never
+    called shows nothing, so leaving its reading blank is fine.
+    """
+    bad = []
+    for key, value in _readings(checks):
+        shown = facts.get(key, set())
+        if value is None:
+            if shown:
+                bad.append(f"{key}: left blank, tools showed {sorted(shown, key=str)}")
+        elif not shown:
+            bad.append(f"{key}: {value!r}, but no tool showed it")
+        elif not any(_same(v, value) for v in shown):
+            bad.append(f"{key}: {value!r}, tools showed {sorted(shown, key=str)}")
+    return bad
+
+
+RETRY_MISREAD = """Some of your checks disagree with the Summary lines of the tools. Copy the
+values from the Summary lines, then decide the cause again by the rules. The disagreements:
+"""
+
+RETRY_RULES = """Your checks rule out the cause you chose, by the rules in your instructions:
+{why}. Decide the cause again by the rules. If no candidate fits, the answer is none."""
+
+
+def rule_violations(cause: str, checks: dict) -> list[str]:
+    """Why the chosen cause breaks the rules, judged on the model's own readings. "none" is
+    never ruled out: the check stops unsupported causes, it does not pick one."""
+    why = assess(checks).get(cause) if cause != "none" else None
+    return [why] if why else []
+
+
 class Agent:
     """An investigator for `evaluate.evaluate_cases`. Keeps one `Record` per case."""
 
@@ -167,6 +263,25 @@ class Agent:
         record.output_tokens += reply.get("output_tokens", 0)
         record.context_full |= bool(reply.get("context_full"))
         return reply["message"]
+
+    @staticmethod
+    def _read_final(record: Record, content: str, box: Toolbox) -> None:
+        # Start clean: an answer that does not parse must not inherit the one sent back.
+        record.bad_final, record.misreads, record.violations = False, [], []
+        record.cause, record.evidence, record.summary, record.checks = "none", [], "", {}
+        try:
+            answer = json.loads(content)
+            if answer.get("cause") not in ANSWERS:
+                raise ValueError(answer.get("cause"))
+            record.cause = answer["cause"]
+            record.evidence = [e for e in answer.get("evidence", []) if isinstance(e, dict)]
+            record.summary = str(answer.get("summary", ""))
+            if isinstance(answer.get("checks"), dict):
+                record.checks = answer["checks"]
+                record.misreads = misread_checks(record.checks, box.facts)
+            record.violations = rule_violations(record.cause, record.checks)
+        except (ValueError, AttributeError):
+            record.bad_final = True
 
     def investigate(self, cfg: LineConfig, case: Case, data: LineData,
                     series: pd.DataFrame) -> Record:
@@ -207,16 +322,20 @@ class Agent:
                     record.tool_calls.append({"name": name, "args": args, "error": str(e)})
                 messages.append({"role": "tool", "tool_name": name, "content": result})
         messages.append({"role": "user", "content": FINAL})
-        final = self._chat(record, messages, schema=ANSWER_SCHEMA)
-        try:
-            answer = json.loads(final.get("content", ""))
-            if answer.get("cause") not in ANSWERS:
-                raise ValueError(answer.get("cause"))
-            record.cause = answer["cause"]
-            record.evidence = [e for e in answer.get("evidence", []) if isinstance(e, dict)]
-            record.summary = str(answer.get("summary", ""))
-        except (ValueError, AttributeError):
-            record.bad_final = True
+        for attempt in range(MAX_RETRIES + 1):
+            final = self._chat(record, messages, schema=answer_schema(box))
+            self._read_final(record, final.get("content", ""), box)
+            problems = record.misreads or record.violations
+            if record.bad_final or not problems or attempt == MAX_RETRIES:
+                break
+            # Checked against the tools' own numbers and the stated rules, never the truth:
+            # the same review a colleague could make.
+            record.retries.append({"cause": record.cause, "misreads": record.misreads,
+                                   "violations": record.violations})
+            text = (RETRY_MISREAD + "\n".join(f"- {m}" for m in record.misreads)
+                    if record.misreads else RETRY_RULES.format(why="; ".join(record.violations)))
+            messages += [{"role": "assistant", "content": final.get("content", "")},
+                         {"role": "user", "content": text}]
         record.unsupported = unsupported_claims(record.evidence, results)
         record.seconds = time.perf_counter() - start
         self.records.append(record)

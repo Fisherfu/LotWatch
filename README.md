@@ -161,6 +161,70 @@ the final score.
   when the question is asked (1 to 2.5 lots on average).
 - The groups are small (8 to 16 cases), so one case moves a group's figure by 6 to 12 points.
 
+## LLM investigation agent
+
+`agent.py` is a hand-written tool-calling loop. A local open model reads the alert, calls the
+tools in `tools.py` (metric history, parameter history, material lots, machine comparison),
+then answers with a cause and the evidence for it. The model is `qwen3:4b-instruct` (Apache
+2.0), served by [Ollama](https://ollama.com) on a laptop GPU (GTX 1650, 4 GB), so no paid API is
+involved. Tests use a scripted fake model, so CI needs no model.
+
+The agent was built in four versions on the 26 build cases, then scored once on the 46 final
+cases. Each version fixed what the previous one got wrong:
+
+| Version | What changed | Build cases correct |
+|---|---|---|
+| v1 | Tools return plain tables; free-form answer | 53.8% |
+| v2 | Each tool result starts with a summary line (how far off the asked lot is, how many lots ago a change began); the answer must fill a check form, one row per candidate, before it names a cause | 61.5% |
+| v3 | Check-form values that disagree with the tools are sent back once; fixed machine window | 69.2% |
+| v4 | A cause that the model's own checks rule out is also sent back (up to 2 retries in all) | 80.8% |
+| Rule-based triage | | 65.4% |
+| Rules on the agent's tools | The same tools and the rules the prompt states, applied by code, no model | 88.5% |
+
+v1 to v3 ran with Ollama's default settings; v4 and the final score ran with flash attention and
+an 8-bit KV cache, which halved the time per case. Both changed between v3 and v4, so their
+effects are not separated.
+
+**Final score on the 46 held-out cases** (run once, after the design was frozen):
+
+| Scenario | Cases | Triage | Rules on agent tools | Agent v4 |
+|---|---|---|---|---|
+| Bad material lot | 5 | 100% | 80% | 80% |
+| Mould temperature step | 5 | 100% | 100% | 100% |
+| Machine wear, first flagged lot | 5 | 0% | 60% | 60% |
+| Machine wear, eighth flagged lot | 5 | 60% | 100% | 100% |
+| Material lot + harmless temperature step | 8 | 50% | 75% | 100% |
+| Temperature step + harmless material lot | 8 | 50% | 100% | 88% |
+| No fault | 10 | 100% | 100% | 100% |
+| **All** | 46 | 67.4% | 89.1% | **91.3%** |
+
+- **The tools and rules did most of the work, not the model.** The same rules applied by code
+  score 89.1%, one case behind the agent; on the build cases the agent was two behind. Read
+  together, the 4B model judges about as well as the code, not better.
+- **Both beat triage by over 20 points.** The gain is timing: a decoy began 8 to 15 lots before
+  the metric moved, and the summaries make that visible. We picked the "within 5 lots" rule
+  knowing how the cases are built, so this part of the gain is easier here than on real data.
+- **The evidence can be checked.** On the final cases there were no invented lot numbers or
+  values, no tool errors and no unreadable answers; one case still had a misread check value
+  after its retries. Each case keeps its tool calls, check form and retries for review.
+- **Sending answers back helps only when it checks a decision.** Misread values were common
+  (about half of first answers), but fixing them changed no answer in v3. The rule check fixed
+  every false alarm on the build cases (0/6 to 6/6), at a cost: when told its cause was ruled
+  out, the model often fell back to "none" rather than the cause that did fit.
+- **Shared misses come from the rules.** In one material case a noise lot 8 lots earlier set
+  the metric's start, so the timing rule ruled out the true cause; the agent first answered
+  correctly, then followed the rule check. Early machine wear (2 cases) barely shows in the data.
+- **Cost:** about 100 s per case on a laptop GPU, with about 5,700 prompt and 1,200 output
+  tokens per case.
+
+```bash
+ollama pull qwen3:4b-instruct
+lotwatch investigate parameter_with_decoy-00          # one case, every tool call shown
+lotwatch agent-evaluate --split dev --out var/agent/dev.jsonl
+```
+
+Set `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0` for the v4 setting.
+
 ## Tennessee Eastman Process
 
 The same Nelson rules on the Tennessee Eastman Process (Rieth et al. 2017; 500 testing runs per
@@ -294,6 +358,8 @@ flowchart LR
 | `verify.py` | Compares defects in flagged lots with unflagged peers |
 | `evaluate.py` | Detection, delay, false alarms and triage accuracy |
 | `cases.py` | Investigation cases with a known cause, and the data an investigator may see |
+| `tools.py` | Tools an investigator may call, their summary lines, and the rules as code |
+| `agent.py` | The LLM agent loop, the check form, and the misread and rule checks |
 | `tep.py` | Downloads, checks and converts the Tennessee Eastman data |
 | `rules.py` | Three gates a candidate input-to-output rule must pass before it goes live |
 | `detectors.py` | Shewhart, EWMA and PCA (T², SPE) statistics, and thresholds for a set false alarm rate |
@@ -307,6 +373,8 @@ and replace `SyntheticSource` in `pipeline.py`.
 ## Limitations
 
 - Triage shows association, not causation.
+- The investigation cases are synthetic, and the agent's timing rule was written knowing how
+  they are built. Its scores show what the method can do, not what it will do in a plant.
 - The dashboard has no login and binds to localhost only.
 - The baseline is never re-estimated after an intended process change.
 
@@ -319,7 +387,8 @@ and replace `SyntheticSource` in `pipeline.py`.
 - [x] Rule gates: false discovery rate, stability over time, within-part effect
 - [x] High-risk, drift and rolling yield alerts, scored on their own fault-free false alarms
 - [x] Investigation cases with decoys and false alarms, scored for rule-based triage
-- [ ] LLM agent that investigates an alert, scored with the same harness
+- [x] LLM agent that investigates an alert, scored with the same harness
+- [ ] LLM agent on real-looking messy data, where fixed rules break down
 - [ ] Causal methods compared with the current association-based triage
 
 ## References

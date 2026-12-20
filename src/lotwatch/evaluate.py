@@ -11,6 +11,7 @@ from .config import LineConfig
 from .engine import run
 from .simulate import SyntheticSource
 from .store import Store
+from .tools import tool_rules
 from .triage import triage, triage_alert
 
 
@@ -187,7 +188,9 @@ def triage_whole_alert(cfg: LineConfig, case, data, series: pd.DataFrame) -> str
     return _triage_answer(triage_alert(cfg, data, series, list(case.alert_lots), case.metric))
 
 
-INVESTIGATORS = {"triage (asked lot)": triage_first, "triage (whole alert)": triage_whole_alert}
+INVESTIGATORS = {"triage (asked lot)": triage_first, "triage (whole alert)": triage_whole_alert,
+                 # The agent's tools and stated rules, applied by code: no language model.
+                 "rules on agent tools": tool_rules}
 
 
 def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None,
@@ -233,11 +236,18 @@ def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None,
 
 
 def agent_stats(records) -> pd.DataFrame:
-    """How an agent worked, per run: tool use, mistakes, unsupported claims, tokens, time."""
+    """How an agent worked, per run: tool use, mistakes, unsupported claims, misread checks,
+    tokens, time."""
     df = pd.DataFrame([{
         "tool_calls": len(r.tool_calls), "tool_errors": r.tool_errors,
         "text_tool_calls": r.text_tool_calls, "bad_final": r.bad_final,
         "evidence": len(r.evidence), "unsupported": len(r.unsupported),
+        "misreads": len(r.misreads), "violations": len(r.violations),
+        "retried": bool(r.retries),
+        "first_misreads": len(r.retries[0]["misreads"]) if r.retries else len(r.misreads),
+        "first_violations": (len(r.retries[0]["violations"]) if r.retries
+                             else len(r.violations)),
+        "changed": bool(r.retries) and r.retries[0]["cause"] != r.cause,
         "context_full": r.context_full,
         "prompt_tokens": r.prompt_tokens, "output_tokens": r.output_tokens,
         "seconds": r.seconds} for r in records])
@@ -250,6 +260,12 @@ def agent_stats(records) -> pd.DataFrame:
         "context_full_share": df["context_full"].mean(),
         "cases_with_unsupported_claim": (df["unsupported"] > 0).mean(),
         "unsupported_share_of_evidence": df["unsupported"].sum() / max(df["evidence"].sum(), 1),
+        "cases_with_misread_check_first": (df["first_misreads"] > 0).mean(),
+        "retried_share": df["retried"].mean(),
+        "answer_changed_on_retry_share": df["changed"].mean(),
+        "cases_with_misread_check": (df["misreads"] > 0).mean(),
+        "cases_breaking_rules_first": (df["first_violations"] > 0).mean(),
+        "cases_breaking_rules": (df["violations"] > 0).mean(),
         "mean_prompt_tokens": df["prompt_tokens"].mean(),
         "mean_output_tokens": df["output_tokens"].mean(),
         "median_seconds": df["seconds"].median(),

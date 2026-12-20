@@ -5,6 +5,18 @@ import logging
 from .config import load_lines
 
 
+def _stay_awake() -> None:
+    """Ask Windows not to sleep while this process runs; ends with the process. No-op elsewhere.
+
+    Long agent runs died when the computer slept. Power settings are left untouched.
+    """
+    import sys
+    if sys.platform == "win32":
+        import ctypes
+        es_continuous, es_system_required = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(es_continuous | es_system_required)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="lotwatch")
     parser.add_argument("--configs", default="configs")
@@ -85,6 +97,7 @@ def main() -> None:
 
         from .agent import Agent, OllamaChat
         from .evaluate import INVESTIGATORS, agent_stats, evaluate_cases
+        _stay_awake()
         agent = Agent(OllamaChat(args.model, args.host, args.think, args.ctx, args.temperature))
         if args.out:
             open(args.out, "w").close()
@@ -114,12 +127,20 @@ def main() -> None:
         for call in record.tool_calls:
             print(f"> {call['name']}({json.dumps(call['args'])})")
             print(call.get("result") or f"Error: {call['error']}", end="\n\n")
+        print("Checks:", json.dumps(record.checks))
         print(f"Answer: {record.cause} (truth: {truth.cause}, {truth.split} case)")
         for item in record.evidence:
             print(f"- [{item.get('tool')}] {item.get('claim')}")
         print(record.summary)
         if record.unsupported:
             print("Unsupported:", *record.unsupported, sep="\n- ")
+        for retry in record.retries:
+            print(f"Sent back: {retry['cause']}, for:",
+                  *retry["misreads"], *retry["violations"], sep="\n- ")
+        if record.violations:
+            print("Breaks the rules:", *record.violations, sep="\n- ")
+        if record.misreads:
+            print("Misread:", *record.misreads, sep="\n- ")
         if record.context_full:
             print("Warning: the context window filled up; early messages may have been dropped")
         print(f"{record.seconds:.0f} s, {record.prompt_tokens} prompt and "
