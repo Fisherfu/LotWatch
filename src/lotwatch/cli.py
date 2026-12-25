@@ -31,7 +31,7 @@ def main() -> None:
                              help="score the rule gates on candidates with a known answer")
     p_rules.add_argument("--seeds", type=int, default=30)
     p_cases = sub.add_parser("cases-evaluate",
-                             help="score triage on investigation cases with a known cause")
+                             help="score triage and the rules baseline on investigation cases with a known cause")
     p_cases.add_argument("--answers", help="also write every answer to this CSV file")
     p_agent = sub.add_parser("agent-evaluate",
                              help="score the LLM agent and triage on investigation cases")

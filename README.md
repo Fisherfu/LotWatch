@@ -15,6 +15,16 @@ engineers who need alerts they can act on: limits set per part, alerts ranked by
 faults, versus 23% when all parts share one set of limits; bad material lots and parameter steps
 are flagged at the first lot with the correct cause. See [Results](#results) for caveats.
 
+**Investigating alerts with a local LLM.** An agent running on a 4 GB laptop GPU calls tools,
+fills a check form and answers with evidence that is checked against the tools. On 46 held-out
+cases it finds the right cause 91.3% of the time, against 67.4% for rule-based triage. Code
+applying the same tools and rules scores 89.1%, so most of the gain comes from the tool design,
+not the model ([details](#llm-investigation-agent)).
+
+![One alert investigated by the agent: tools called, check form, answer sent back, answer](docs/agent_trace.png)
+
+A one-page summary for reviewers: [docs/overview.md](docs/overview.md).
+
 **All data is simulated.** The demo production lines, parts and stations are fictional; the
 Tennessee Eastman Process data is a public simulated benchmark ([source and terms](docs/data/TEP.md)).
 
@@ -172,6 +182,8 @@ involved. Tests use a scripted fake model, so CI needs no model.
 The agent was built in four versions on the 26 build cases, then scored once on the 46 final
 cases. Each version fixed what the previous one got wrong:
 
+![Accuracy of each agent version on the build cases, and the final score against two baselines](docs/agent_versions.png)
+
 | Version | What changed | Build cases correct |
 |---|---|---|
 | v1 | Tools return plain tables; free-form answer | 53.8% |
@@ -223,7 +235,9 @@ lotwatch investigate parameter_with_decoy-00          # one case, every tool cal
 lotwatch agent-evaluate --split dev --out var/agent/dev.jsonl
 ```
 
-Set `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0` for the v4 setting.
+Set `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0` for the v4 setting. The run
+logs behind every figure and table here are in [results/agent](results/agent); `python
+scripts/agent_figures.py` redraws both figures from them.
 
 ## Tennessee Eastman Process
 

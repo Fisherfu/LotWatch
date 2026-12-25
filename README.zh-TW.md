@@ -4,6 +4,12 @@
 
 以設定檔驅動的製造批次監控：穩健 SPC 管制界限、良率界限、告警初步排查、事後驗證，並用已知原因的異常評估整套系統。
 
+**用本機 LLM 排查警報。** agent 在 4 GB 筆電 GPU 上執行：呼叫工具、填核對表，最後回答原因並附上會被程式核對的證據。在 46 題保留題上找對原因 91.3%，規則式 triage 是 67.4%；同樣的工具與規則直接由程式判斷是 89.1%，所以主要進步來自工具設計，不是模型（[詳細](#llm-排查-agent)）。
+
+![agent 排查一個警報的過程：呼叫的工具、核對表、退回重答、最後答案](docs/agent_trace.png)
+
+一頁摘要：[docs/overview.zh-TW.md](docs/overview.zh-TW.md)。
+
 **所有資料都是模擬的**：示範產線、料號與站別皆為虛構；Tennessee Eastman Process 資料是公開的模擬基準資料集（[來源與授權](docs/data/TEP.md)）。
 
 ```bash
@@ -81,6 +87,8 @@ lotwatch tep-evaluate   # 第一次執行會下載約 0.9 GB 的 TEP 資料，�
 
 agent 在 26 題開發題上做了四版，定案後才在 46 題最後評分題上跑一次。每一版修正前一版的錯：
 
+![各版本在開發題的準確率，以及最後評分和兩個對照組的比較](docs/agent_versions.png)
+
 | 版本 | 改了什麼 | 開發題答對 |
 |---|---|---|
 | v1 | 工具只回傳表格，自由作答 | 53.8% |
@@ -118,7 +126,7 @@ lotwatch investigate parameter_with_decoy-00          # 跑一題，列出每次
 lotwatch agent-evaluate --split dev --out var/agent/dev.jsonl
 ```
 
-v4 的設定需要 `OLLAMA_FLASH_ATTENTION=1` 與 `OLLAMA_KV_CACHE_TYPE=q8_0`。
+v4 的設定需要 `OLLAMA_FLASH_ATTENTION=1` 與 `OLLAMA_KV_CACHE_TYPE=q8_0`。本節所有圖表的原始紀錄在 [results/agent](results/agent)，`python scripts/agent_figures.py` 可從紀錄重畫兩張圖。
 
 ## Tennessee Eastman Process
 
