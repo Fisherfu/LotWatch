@@ -26,7 +26,8 @@ or public.
 | Do the rule gates work? | Precision 91.2% and recall 100%, against 2.5% and 48.7% for a naive p < 0.05 |
 | Which detector on Tennessee Eastman? | EWMA, 80.7% mean detection at a 1% false alarm rate (Shewhart 76.6%), excluding faults 3, 9 and 15, which no method detects |
 | Does the LLM agent help? | 91.3% right on 46 held-out cases, against 67.4% for rule-based triage; code applying the same tools and rules scores 89.1% |
-| Does causal triage help? | Alone it rarely names a wrong cause but often says "none" at the first flagged lot. Used first, with the rules as fallback: 90.3% on 72 new cases against 88.9%, and 100% from the third flagged lot on |
+| Does causal triage help? | Alone it rarely names a wrong cause but often says "none" at the first flagged lot. Used first, with the rules as fallback: 90.3% on 72 new cases against 87.5%, and 100% from the third flagged lot on |
+| And with smaller or simultaneous faults? | Every investigator misses causes whose trace is below 3σ: 36% to 49% right on 80 harder cases. When two causes start together, the rules and causal triage now answer "can't tell", and name a wrong cause for 2% to 5% of faults instead of 14% to 22% |
 
 ## Decisions worth asking about
 
@@ -49,12 +50,12 @@ or public.
 ## Limits
 
 The investigation cases are synthetic, and the timing rule was set knowing how they are built.
-The injected faults are large. The scores show what the methods can do, not plant performance.
+The injected faults are large; on smaller ones every method degrades (README, Harder faults). The scores show what the methods can do, not plant performance.
 
 ## Check it yourself
 
 ```bash
-pip install -e ".[dev]" && pytest          # 83 tests, no model or network needed
+pip install -e ".[dev]" && pytest          # 92 tests, no model or network needed
 lotwatch evaluate --line DEMO-A --seeds 30 # monitoring results
 lotwatch cases-evaluate                    # triage, rules and causal triage on all 72 cases
 lotwatch cases-evaluate --set final        # the third set, where the two-stage score comes from

@@ -70,7 +70,8 @@ lotwatch tep-evaluate   # downloads ~0.9 GB of TEP data on first use, then score
 
 **Read these numbers with care.** The faults are large (3.5 to 5 sigma) and cleanly separated, so
 100% reflects an easy benchmark, not expected factory performance. A fault counts as detected when
-any lot inside it is flagged, so a few detections may be chance. On the two
+any lot inside it is flagged, so a few detections may be chance; [Harder faults](#harder-faults)
+shrinks the faults and measures that chance. On the two
 demo lines, 22 of 42 process alerts are false alarms; reducing them is the main open problem.
 
 ## Three alert kinds that send mail
@@ -269,7 +270,7 @@ Scores on three case sets. Every set has the same 72 scenarios from different se
 | Investigator | Original (72) | Fresh (72) | Final (72) | Precision on final |
 |---|---|---|---|---|
 | Rule-based triage | 66.7% | 65.3% | 66.7% | 75.0% |
-| Rules on the agent's tools | 88.9% | 91.7% | 88.9% | 90.9% |
+| Rules on the agent's tools | 88.9% | 91.7% | 87.5% | 90.7% |
 | Causal triage | 73.6% | 77.8% | 66.7% | 97.1% |
 | Causal, else rules (two-stage) | | | **90.3%** | 92.7% |
 
@@ -292,8 +293,8 @@ Precision is the share right among answers that name a cause.
 
 - **Two-stage investigator.** Causal triage's answer when it names a cause, the rules' answer
   when it does not. We picked this after seeing the table above, so it was scored once on the
-  final set: 90.3% against 88.9% for the rules. Asked later on the final set (48 faults per
-  point), it scores 89.6%, 100%, 100% and 100%, against 87.5%, 91.7%, 91.7% and 93.8% for the rules.
+  final set: 90.3% against 87.5% for the rules. Asked later on the final set (48 faults per
+  point), it scores 89.6%, 100%, 100% and 100%, against 85.4%, 89.6%, 89.6% and 91.7% for the rules.
 - **Triage does not get better with time.** It still looks at the asked lot alone, so a decoy
   fools it as often at the 8th flagged lot as at the first.
 - **Two weak spots, from the final set.** In two temperature-step cases the step began inside
@@ -307,6 +308,83 @@ Precision is the share right among answers that name a cause.
 lotwatch cases-evaluate --set final       # sets: original, fresh, final
 lotwatch cases-later --sets original,fresh
 python scripts/causal_figures.py          # redraws the figure, about 5 minutes
+```
+
+## Harder faults
+
+The demo faults are large (a 3.5σ shift, and a 6σ trace in the cause) and never overlap, so the
+scores above flatter every method. `lotwatch harder-evaluate` shrinks each fault's shift and its
+cause's trace by the same factor, as a smaller upset of the same process would, and can start
+all three faults on the same lot. Scale 0 keeps the fault windows but moves nothing: it shows
+what chance alone "detects". 30 seeds on `DEMO-A`, per-part limits, faults apart:
+
+| Scale | Shift (material, parameter) | Trace | Fault lots flagged (material / parameter / machine) | Median delay, lots | Triage right at the first flagged lot (material / parameter) |
+|---|---|---|---|---|---|
+| 1 | 3.5σ | 6σ | 91% / 94% / 50% | 0 / 0 / 32.5 | 100% / 100% |
+| 0.75 | 2.6σ | 4.5σ | 72% / 81% / 35% | 1 / 1 / 47 | 97% / 93% |
+| 0.5 | 1.75σ | 3σ | 40% / 52% / 17% | 3 / 3.5 / 63.5 | 67% / 53% |
+| 0.35 | 1.2σ | 2.1σ | 20% / 31% / 8% | 5 / 7.5 / 87 | 41% / 13% |
+| 0.25 | 0.9σ | 1.5σ | 11% / 16% / 5% | 7 / 9 / 89 | 0% / 3% |
+| 0 (control) | 0 | 0 | 1.5% / 2.0% / 1.9% | | |
+
+Machine wear peaks at 5σ times the scale.
+
+- **"Detected at least once" means little for small faults.** With no shift at all, 30% to 57%
+  of fault windows contain a false alarm. The share of fault lots flagged, read against the
+  control, is the honest measure.
+- **Detection fades gradually; triage fails sooner.** Triage calls a cause unusual only beyond
+  3σ, so once the trace is smaller it cannot see the cause, even while 20% to 30% of fault lots
+  are flagged.
+- **Faults that start together fool triage at full size.** With all three starting on the same
+  lot, triage blames the material lot for 70% of temperature steps at the first flagged lot.
+
+### Hard case set
+
+The `hard` set (80 cases) has the investigation scenarios made harder: bad material lots and
+temperature steps at scale 0.5 and 0.35, machine wear at 0.5, decoys that start on the same lot
+as the real cause, and 16 alerts from noise. Scored once:
+
+| Scenario | Cases | Triage | Rules on agent tools | Causal triage | Two-stage |
+|---|---|---|---|---|---|
+| Material or temperature, scale 0.5 | 16 | 38% | 25% | 6% | 31% |
+| Material or temperature, scale 0.35 | 16 | 19% | 13% | 0% | 13% |
+| Machine wear, scale 0.5 | 8 | 0% | 63% | 63% | 63% |
+| Bad material lot + decoy step on the same lot | 12 | 50% | 92% | 8% | 42% |
+| Temperature step + decoy material lot on the same lot | 12 | 33% | 0% | 58% | 58% |
+| No fault | 16 | 100% | 100% | 94% | 94% |
+| **All** | 80 | 43.8% | 47.5% | 36.2% | 48.8% |
+
+- **Small traces are invisible to every investigator,** for the reason above: all of them call
+  a parameter or material lot unusual only beyond 3σ. Asking at a later flagged lot does not help.
+- **Simultaneous causes were decided by order, not evidence.** The rules broke ties by name
+  (material before parameter), and causal triage kept whichever of two identical columns came
+  first (parameter). Within those lots nothing in the data tells the two apart.
+
+### Saying "can't tell"
+
+Both now answer every cause that cannot be told apart, such as `material|parameter`. Such an
+answer never counts as correct; it is reported on its own, with whether the right cause is among
+the causes it names. Designed after seeing `hard`, so scored once on `hard2`, the same scenarios
+from new seeds:
+
+| Investigator | Correct | Precision (one cause named) | Wrong cause on a fault | Can't tell on a fault | Right cause among them |
+|---|---|---|---|---|---|
+| Rule-based triage | 48.8% | 63.9% | 20.3% | 0% | |
+| Rules on the agent's tools | 32.5% | 76.9% | 4.7% | 32.8% | 100% |
+| Causal triage | 30.0% | 88.9% | 1.6% | 20.3% | 100% |
+| Two-stage | 38.8% | 88.2% | 3.1% | 31.2% | 100% |
+
+- **A wrong cause on 2% to 5% of faults, down from 14% to 22% on `hard`.** "One of these two" is
+  more use to an engineer than a confident wrong answer.
+- **Accuracy alone now favours triage,** because it guesses: it names a wrong cause for one
+  fault in five. Read accuracy together with wrong causes.
+- On the earlier sets only one answer changed: a tie on the final set that the rules had won by
+  name order. The final-set numbers in [Causal triage](#causal-triage) include this change.
+
+```bash
+lotwatch harder-evaluate                  # about a minute
+lotwatch cases-evaluate --set hard2
+lotwatch cases-later --sets hard2
 ```
 
 ## Tennessee Eastman Process
@@ -460,6 +538,8 @@ and replace `SyntheticSource` in `pipeline.py`.
 - Rule-based triage shows association, not causation. Causal triage adjusts only for the
   candidates it is given: a cause outside the parameter, material and machine lists can still
   mislead it.
+- Every investigator calls a parameter or material lot unusual only beyond 3σ, so causes with
+  smaller traces are missed ([Harder faults](#harder-faults)).
 - The investigation cases are synthetic, and the agent's timing rule was written knowing how
   they are built. Its scores show what the method can do, not what it will do in a plant.
 - The dashboard has no login and binds to localhost only.
@@ -467,7 +547,7 @@ and replace `SyntheticSource` in `pipeline.py`.
 
 ## Roadmap
 
-- [ ] Smaller and overlapping faults, so the benchmark gets harder
+- [x] Smaller and overlapping faults, so the benchmark gets harder
 - [ ] Alert-level precision, and fewer false alarms (EWMA or CUSUM)
 - [x] Tennessee Eastman Process adapter
 - [x] EWMA and PCA (T², SPE) compared at the same false alarm rate on TEP
@@ -478,6 +558,7 @@ and replace `SyntheticSource` in `pipeline.py`.
 - [ ] LLM agent on real-looking messy data, where fixed rules break down
 - [x] Causal methods compared with the current association-based triage
 - [ ] Causal triage with ordinary material lots left out of the fit, scored on new cases
+- [ ] Causal triage on continuous traces, so causes below 3σ can be seen
 
 ## References
 
