@@ -12,6 +12,7 @@ from lotwatch.cases import (
     all_cases,
     as_of,
     find,
+    scenarios_of,
 )
 from lotwatch.causal import T_MIN, causal_then_rules, causal_triage, effects
 from lotwatch.config import load_lines
@@ -52,14 +53,14 @@ def test_one_exposed_lot_is_too_little_to_name_a_cause(lines):
     assert causal_triage(lines[case.line], case, seen, series) == "none"
 
 
-@pytest.mark.parametrize("case_set", ["fresh", "final"])
+@pytest.mark.parametrize("case_set", ["fresh", "final", "hard"])
 def test_held_out_case_sets_are_separate(lines, case_set):
     seed, prefix = CASE_SETS[case_set]
     case, truth, *_ = next(all_cases(lines, case_set))
-    assert case.case_id == f"{prefix}{next(iter(SCENARIOS))}-00"
+    assert case.case_id == f"{prefix}{next(iter(scenarios_of(case_set)))}-00"
     assert truth.split == case_set and truth.seed % 100_000 == seed
     assert find(lines, case.case_id)[0] == case
-    count = sum(n for n, _, _ in SCENARIOS.values())
+    count = max(sum(n for n, _, _ in scenarios_of(name).values()) for name in CASE_SETS)
     starts = sorted(first for first, _ in CASE_SETS.values())
     assert starts[0] == FIRST_SEED and all(b - a >= count for a, b in pairwise(starts))
 

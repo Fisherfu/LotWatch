@@ -34,14 +34,35 @@ SCENARIOS = {
     "parameter_with_decoy": (12, "parameter", "mould temperature step; decoy material lot"),
     "none": (16, "none", "no fault: an alert from noise alone"),
 }
+# Harder scenarios, for the "hard" set only: smaller faults (shift and trace shrunk together,
+# as in `simulate.plan_faults`) and decoys that start on the same lot as the real cause.
+HARD_SCENARIOS = {
+    "material_small": (8, "material", "bad material lot at half size: 1.75 sigma, trace 3"),
+    "parameter_small": (8, "parameter", "temperature step at half size: 1.75 sigma, trace 3"),
+    "material_smaller": (8, "material", "bad material lot at 0.35: 1.2 sigma, trace 2.1"),
+    "parameter_smaller": (8, "parameter", "temperature step at 0.35: 1.2 sigma, trace 2.1"),
+    "machine_small": (8, "machine", "wear at half size, asked at its first flagged lot"),
+    "material_with_simultaneous_decoy": (12, "material",
+                                         "bad material lot; decoy step on the same lot"),
+    "parameter_with_simultaneous_decoy": (12, "parameter",
+                                          "temperature step; decoy material lot on the same lot"),
+    "none": (16, "none", "no fault: an alert from noise alone"),
+}
+ALL_SCENARIOS = {**SCENARIOS, **HARD_SCENARIOS}
 LINES = ("DEMO-A", "DEMO-B")
 FIRST_SEED = 3000
 # More sets of the same scenarios, from seeds nothing was built or tuned on. Every case in them is
 # held out (split: the set's name). "fresh" scored causal triage. "final" was added afterwards to
 # score the two-stage investigator, whose design was chosen after seeing answers on the first two
 # sets. Build retries add 100000 per attempt, so the sets never overlap.
+# "hard" has its own scenarios (`HARD_SCENARIOS`); nothing was tuned on it either.
 # name: (first seed, case id prefix)
-CASE_SETS = {"original": (FIRST_SEED, ""), "fresh": (5000, "fresh/"), "final": (7000, "final/")}
+CASE_SETS = {"original": (FIRST_SEED, ""), "fresh": (5000, "fresh/"), "final": (7000, "final/"),
+             "hard": (9000, "hard/")}
+
+
+def scenarios_of(case_set: str) -> dict[str, tuple[int, str, str]]:
+    return HARD_SCENARIOS if case_set == "hard" else SCENARIOS
 LATE_HIT = 8  # machine_late asks at this flagged lot, or the last one if there are fewer
 
 
@@ -72,6 +93,20 @@ def _plan(scenario: str, cfg: LineConfig, rng: np.random.Generator) -> tuple[lis
     start = int(rng.uniform(0.45, 0.70) * n)
     boundary = start // LOTS_PER_MATERIAL * LOTS_PER_MATERIAL
     lead = int(rng.integers(8, 16))
+    scale = 0.5 if scenario.endswith("_small") else 0.35 if scenario.endswith("_smaller") else 1
+    if scenario.startswith("material_small"):
+        return [Fault("F", "material", "part_weight_g", boundary,
+                      boundary + LOTS_PER_MATERIAL, 3.5 * scale, trace=6.0 * scale)
+                ], "part_weight_g"
+    if scenario.startswith("parameter_small"):
+        return [Fault("F", "parameter", "wall_mm", start, start + 45, 3.5 * scale,
+                      trace=6.0 * scale)], "wall_mm"
+    if scenario == "machine_small":
+        return [Fault("F", "machine", "coat_um", start, start + int(0.15 * n), 5.0 * scale)
+                ], "coat_um"
+    if scenario.endswith("_with_simultaneous_decoy"):
+        lead = 0
+        scenario = scenario.replace("simultaneous_", "")
     if scenario == "material":
         return [Fault("F", "material", "part_weight_g", boundary,
                       boundary + LOTS_PER_MATERIAL, 3.5)], "part_weight_g"
@@ -160,7 +195,7 @@ def _build(lines: dict[str, LineConfig], scenario: str, index: int, seed: int,
             case, data, result, asked = found
             split = (case_set if case_set != "original"
                      else "dev" if index % 3 == 0 else "test")
-            truth = Truth(case_id, split, scenario, SCENARIOS[scenario][1],
+            truth = Truth(case_id, split, scenario, ALL_SCENARIOS[scenario][1],
                           seed + 100_000 * attempt)
             return case, truth, data, result, asked
     raise RuntimeError(f"{case_id}: no alert in 20 seeds")
@@ -170,7 +205,7 @@ def all_cases(lines: dict[str, LineConfig], case_set: str = "original"):
     """Yield (Case, Truth, LineData, Result) for every case of one of `CASE_SETS`, in a fixed
     order."""
     seed = CASE_SETS[case_set][0]
-    for scenario, (count, _, _) in SCENARIOS.items():
+    for scenario, (count, _, _) in scenarios_of(case_set).items():
         for index in range(count):
             yield build(lines, scenario, index, seed, case_set)
             seed += 1
@@ -196,9 +231,9 @@ def find(lines: dict[str, LineConfig], case_id: str):
                      if prefix and case_id.startswith(prefix)), "original")
     seed, prefix = CASE_SETS[case_set]
     scenario, _, index = case_id.removeprefix(prefix).rpartition("-")
-    if scenario not in SCENARIOS or not index.isdigit():
+    if scenario not in scenarios_of(case_set) or not index.isdigit():
         raise KeyError(f"unknown case {case_id!r}")
-    for name, (count, _, _) in SCENARIOS.items():
+    for name, (count, _, _) in scenarios_of(case_set).items():
         if name == scenario:
             if int(index) >= count:
                 raise KeyError(f"unknown case {case_id!r}")
@@ -212,8 +247,9 @@ def find(lines: dict[str, LineConfig], case_id: str):
 
 
 LATER = (1, 3, 5, 8)
-LATER_SCENARIOS = ("material", "parameter", "machine_early", "material_with_decoy",
-                   "parameter_with_decoy")
+# Every fault scenario but machine_late, which is machine_early asked later.
+LATER_SCENARIOS = tuple(name for name, (_, cause, _) in ALL_SCENARIOS.items()
+                        if cause != "none" and name != "machine_late")
 
 
 def asked_later(lines: dict[str, LineConfig], hits=LATER, case_set: str = "original"):
@@ -222,7 +258,7 @@ def asked_later(lines: dict[str, LineConfig], hits=LATER, case_set: str = "origi
     Result, flagged lot asked at); a fault with fewer flagged lots is asked at its last one.
     machine_early stands for both machine scenarios: they differ only in when they are asked."""
     seed = CASE_SETS[case_set][0]
-    for scenario, (count, _, _) in SCENARIOS.items():
+    for scenario, (count, _, _) in scenarios_of(case_set).items():
         for index in range(count):
             if scenario in LATER_SCENARIOS:
                 for k in hits:
