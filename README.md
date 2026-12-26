@@ -23,6 +23,11 @@ not the model ([details](#llm-investigation-agent)).
 
 ![One alert investigated by the agent: tools called, check form, answer sent back, answer](docs/agent_trace.png)
 
+**Causal triage.** Estimating each candidate cause with the others held fixed explains decoys
+away and almost never names a wrong cause, but needs two or three flagged lots of evidence. Used
+first, with the rules as fallback, it scores 90.3% on 72 new cases and 100% from the third
+flagged lot on ([details](#causal-triage)).
+
 A one-page summary for reviewers: [docs/overview.md](docs/overview.md).
 
 **All data is simulated.** The demo production lines, parts and stations are fictional; the
@@ -239,6 +244,71 @@ Set `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0` for the v4 settin
 logs behind every figure and table here are in [results/agent](results/agent); `python
 scripts/agent_figures.py` redraws both figures from them.
 
+## Causal triage
+
+Rule-based triage asks whether each candidate cause looks unusual at the asked lot. That is
+association, so a decoy that is unusual at the same time looks just as guilty. `causal.py`
+instead estimates each candidate's effect on the metric with the others held fixed. One
+regression over the last 60 lots does it (segmented regression, as in an interrupted time series):
+
+- **parameter:** the lot ran with the parameter beyond ±3σ of its part's baseline;
+- **material:** the lot used the asked lot's material lot. It may be named only if that material's
+  property is itself beyond ±3σ of earlier material lots;
+- **machine:** a ramp on the asked lot's machine only, on top of a trend shared by all machines.
+
+A decoy was switched on for lots where the metric stayed normal, so with the real cause in the
+same model its effect comes out near zero: it is explained away. The answer is the candidate
+with the largest |t| if it is above 3, otherwise "none". The window and threshold were fixed
+before any case was scored; the material rule was fixed on the build cases only. Granger tests
+and causal graphs (the PC algorithm) were not used: they need causes that vary on their own and
+act with a lag, while here a cause acts on the same lot and switches on as a step.
+
+Scores on three case sets. Every set has the same 72 scenarios from different seeds; "fresh" and
+"final" were not used to build anything:
+
+| Investigator | Original (72) | Fresh (72) | Final (72) | Precision on final |
+|---|---|---|---|---|
+| Rule-based triage | 66.7% | 65.3% | 66.7% | 75.0% |
+| Rules on the agent's tools | 88.9% | 91.7% | 88.9% | 90.9% |
+| Causal triage | 73.6% | 77.8% | 66.7% | 97.1% |
+| Causal, else rules (two-stage) | | | **90.3%** | 92.7% |
+
+Precision is the share right among answers that name a cause.
+
+- **Causal triage almost never names a wrong cause** (0 of 56 faults on each set; one false
+  alarm on the final set blamed on a machine), but it often says "none" when the cause has
+  touched only one or two lots: 41% of the final set's faults.
+- It therefore needs a little time. Fault cases asked again at their 1st, 3rd, 5th and 8th
+  flagged lot (96 per point over the original and fresh sets, `lotwatch cases-later`):
+
+![Accuracy and precision of three investigators when the same faults are asked about later](docs/causal_later.png)
+
+| Asked at flagged lot | 1 | 3 | 5 | 8 |
+|---|---|---|---|---|
+| Median lots after the first flag | 0 | 2 | 5 | 8 |
+| Rule-based triage | 55.2% | 58.3% | 56.2% | 66.7% |
+| Rules on the agent's tools | 86.5% | 92.7% | 94.8% | 93.8% |
+| Causal triage | 63.5% | 94.8% | 100% | 100% |
+
+- **Two-stage investigator.** Causal triage's answer when it names a cause, the rules' answer
+  when it does not. We picked this after seeing the table above, so it was scored once on the
+  final set: 90.3% against 88.9% for the rules. Asked later on the final set (48 faults per
+  point), it scores 89.6%, 100%, 100% and 100%, against 87.5%, 91.7%, 91.7% and 93.8% for the rules.
+- **Triage does not get better with time.** It still looks at the asked lot alone, so a decoy
+  fools it as often at the 8th flagged lot as at the first.
+- **Two weak spots, from the final set.** In two temperature-step cases the step began inside
+  one material lot, so "used this material lot" and "temperature off" cover nearly the same
+  lots. The regression splits the effect between them, and neither reaches |t| = 3 even at the
+  8th flagged lot (the rules answer these correctly). Leaving an ordinary material lot out of
+  the fit would likely fix this, but the final set is now used, so that change needs new cases.
+  The other weak spot is the false alarm blamed on a machine, which the rules blame too.
+
+```bash
+lotwatch cases-evaluate --set final       # sets: original, fresh, final
+lotwatch cases-later --sets original,fresh
+python scripts/causal_figures.py          # redraws the figure, about 5 minutes
+```
+
 ## Tennessee Eastman Process
 
 The same Nelson rules on the Tennessee Eastman Process (Rieth et al. 2017; 500 testing runs per
@@ -373,6 +443,7 @@ flowchart LR
 | `evaluate.py` | Detection, delay, false alarms and triage accuracy |
 | `cases.py` | Investigation cases with a known cause, and the data an investigator may see |
 | `tools.py` | Tools an investigator may call, their summary lines, and the rules as code |
+| `causal.py` | Causal triage: each candidate's effect with the others held fixed, and the two-stage investigator |
 | `agent.py` | The LLM agent loop, the check form, and the misread and rule checks |
 | `tep.py` | Downloads, checks and converts the Tennessee Eastman data |
 | `rules.py` | Three gates a candidate input-to-output rule must pass before it goes live |
@@ -386,7 +457,9 @@ and replace `SyntheticSource` in `pipeline.py`.
 
 ## Limitations
 
-- Triage shows association, not causation.
+- Rule-based triage shows association, not causation. Causal triage adjusts only for the
+  candidates it is given: a cause outside the parameter, material and machine lists can still
+  mislead it.
 - The investigation cases are synthetic, and the agent's timing rule was written knowing how
   they are built. Its scores show what the method can do, not what it will do in a plant.
 - The dashboard has no login and binds to localhost only.
@@ -403,7 +476,8 @@ and replace `SyntheticSource` in `pipeline.py`.
 - [x] Investigation cases with decoys and false alarms, scored for rule-based triage
 - [x] LLM agent that investigates an alert, scored with the same harness
 - [ ] LLM agent on real-looking messy data, where fixed rules break down
-- [ ] Causal methods compared with the current association-based triage
+- [x] Causal methods compared with the current association-based triage
+- [ ] Causal triage with ordinary material lots left out of the fit, scored on new cases
 
 ## References
 
