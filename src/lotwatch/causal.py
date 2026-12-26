@@ -50,6 +50,7 @@ class Effect:
     effect: float       # sigma of the metric, other candidates held fixed
     t: float            # NaN when it cannot be told apart from the other candidates
     eligible: bool = True  # False: a material lot whose property is not unusual
+    same_as: str = ""   # dropped: exposed on exactly the lots of this kept candidate's cause
 
 
 def exposures(cfg: LineConfig, case: Case, data: LineData, series: pd.DataFrame
@@ -89,6 +90,13 @@ def effects(cfg: LineConfig, case: Case, data: LineData, series: pd.DataFrame) -
         trial = x[:, [*use, j]]
         if x[:, j].std() > 0 and np.linalg.matrix_rank(trial) == len(use) + 1:
             use.append(j)
+    # A dropped candidate that is, up to the trend, the same column as a kept one: the data
+    # cannot tell the two apart, whichever was kept.
+    same_as = {}
+    for j in range(2, x.shape[1]):
+        if j not in use and x[:, j].std() > 0:
+            same_as[j] = next((columns[names[k - 1]][0] for k in use[2:]
+                               if np.linalg.matrix_rank(x[:, [0, 1, k, j]]) == 3), "")
     beta, *_ = np.linalg.lstsq(x[:, use], y, rcond=None)
     resid = y - x[:, use] @ beta
     dof = max(len(y) - len(use), 1)
@@ -110,15 +118,20 @@ def effects(cfg: LineConfig, case: Case, data: LineData, series: pd.DataFrame) -
                                 unusual or cause != "material"))
         else:
             found.append(Effect(cause, name, exposed, float("nan"), float("nan"),
-                                unusual or cause != "material"))
+                                unusual or cause != "material", same_as.get(j, "")))
     return sorted(found, key=lambda e: -abs(e.t) if not np.isnan(e.t) else 0.0)
 
 
 def causal_triage(cfg: LineConfig, case: Case, data: LineData, series: pd.DataFrame) -> str:
     """Investigator for `evaluate.evaluate_cases`: the candidate whose adjusted effect is
-    clearest, or "none" if no effect reaches `T_MIN`."""
-    found = [e for e in effects(cfg, case, data, series) if not np.isnan(e.t) and e.eligible]
-    return found[0].cause if found and abs(found[0].t) > T_MIN else "none"
+    clearest, or "none" if no effect reaches `T_MIN`. Eligible candidates exposed on exactly
+    the same lots as it are answered with it ("can't tell", e.g. "material|parameter")."""
+    every = effects(cfg, case, data, series)
+    found = [e for e in every if not np.isnan(e.t) and e.eligible]
+    if not found or abs(found[0].t) <= T_MIN:
+        return "none"
+    top = found[0].cause
+    return "|".join(sorted({top, *(e.cause for e in every if e.eligible and e.same_as == top)}))
 
 
 def causal_then_rules(cfg: LineConfig, case: Case, data: LineData, series: pd.DataFrame

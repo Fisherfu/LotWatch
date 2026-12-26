@@ -239,14 +239,14 @@ def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None,
                    ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Score investigators on cases with a known cause.
 
-    An investigator is `f(cfg, case, data, series) -> answer`, one of `cases.ANSWERS`. It gets
+    An investigator is `f(cfg, case, data, series) -> answer` (see `cases.is_answer`). It gets
     the line's data and scored series only up to the lot the question is asked at.
 
     `split` keeps only "dev" or "test" cases. `case_set` picks one of `cases.CASE_SETS`.
 
     Returns (accuracy per scenario, accuracy per split, every answer).
     """
-    from .cases import ANSWERS, all_cases, as_of
+    from .cases import all_cases, as_of, is_answer
 
     investigators = investigators or INVESTIGATORS
     rows = []
@@ -258,7 +258,7 @@ def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None,
         series = result.series[result.series["lot_id"].isin(seen.lots["lot_id"])]
         for name, investigate in investigators.items():
             answer = investigate(cfg, case, seen, series)
-            if answer not in ANSWERS:
+            if not is_answer(answer):
                 raise ValueError(f"{name} answered {answer!r} on {case.case_id}")
             rows.append({"case": case.case_id, "split": truth.split,
                          "scenario": truth.scenario, "cause": truth.cause,
@@ -285,7 +285,7 @@ def evaluate_later(lines: dict[str, LineConfig], investigators=None,
     """Score investigators on fault cases asked at their 1st, 3rd, 5th and 8th flagged lot,
     over the given case sets. Returns (accuracy and precision per scenario and ask, every
     answer)."""
-    from .cases import ANSWERS, as_of, asked_later
+    from .cases import as_of, asked_later, is_answer
 
     investigators = investigators or {k: INVESTIGATORS[k] for k in LATER_INVESTIGATORS}
     rows = []
@@ -297,7 +297,7 @@ def evaluate_later(lines: dict[str, LineConfig], investigators=None,
             ask = int(case.case_id.rpartition("@")[2])
             for name, investigate in investigators.items():
                 answer = investigate(cfg, case, seen, series)
-                if answer not in ANSWERS:
+                if not is_answer(answer):
                     raise ValueError(f"{name} answered {answer!r} on {case.case_id}")
                 rows.append({"case": case.case_id, "set": case_set,
                              "scenario": truth.scenario.replace(
@@ -323,18 +323,31 @@ def evaluate_later(lines: dict[str, LineConfig], investigators=None,
 def blame_stats(answers: pd.DataFrame) -> pd.DataFrame:
     """Per investigator: how often it is right, and how far its named causes can be trusted.
 
-    precision: of the answers that name a cause, the share that name the right one.
-    wrong cause on a fault: names a cause, but the wrong one (a decoy, say).
+    A "can't tell" answer (two or more causes) is never correct, and is counted on its own.
+
+    precision: of the answers that name one cause, the share that name the right one.
+    can't tell on a fault: answers two or more causes.
+    ... truth among them: of those, the share that include the right cause.
+    wrong cause on a fault: names one wrong cause (a decoy, say), or can't tell between wrong ones.
     says none on a fault: finds no cause although there is one.
     blames something on a false alarm: names a cause where there is none.
     """
     rows = []
     for name, a in answers.groupby("investigator", sort=False):
-        named, fault = a["answer"] != "none", a["cause"] != "none"
+        fault = a["cause"] != "none"
+        named = a["answer"] != "none"
+        unsure = a["answer"].str.contains("|", regex=False)
+        single = named & ~unsure
+        covers = pd.Series([c in s.split("|") for c, s in zip(a["cause"], a["answer"])],
+                           index=a.index)
+        unsure_fault = unsure & fault
         rows.append({
             "investigator": name, "cases": len(a), "correct": a["correct"].mean(),
-            "precision": a.loc[named, "correct"].mean() if named.any() else float("nan"),
-            "wrong cause on a fault": (named & fault & ~a["correct"]).sum() / max(fault.sum(), 1),
+            "precision": a.loc[single, "correct"].mean() if single.any() else float("nan"),
+            "can't tell on a fault": unsure_fault.sum() / max(fault.sum(), 1),
+            "... truth among them": (covers[unsure_fault].mean() if unsure_fault.any()
+                                     else float("nan")),
+            "wrong cause on a fault": (named & fault & ~covers).sum() / max(fault.sum(), 1),
             "says none on a fault": (~named & fault).sum() / max(fault.sum(), 1),
             "blames something on a false alarm": (named & ~fault).sum() / max((~fault).sum(), 1),
         })

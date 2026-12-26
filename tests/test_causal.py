@@ -12,6 +12,7 @@ from lotwatch.cases import (
     all_cases,
     as_of,
     find,
+    is_answer,
     scenarios_of,
 )
 from lotwatch.causal import T_MIN, causal_then_rules, causal_triage, effects
@@ -99,3 +100,27 @@ def test_asking_later_gives_more_evidence(lines):
     seen = as_of(data, case.lot_id)
     series = result.series[result.series["lot_id"].isin(seen.lots["lot_id"])]
     assert causal_triage(lines[case.line], case, seen, series) == "parameter"
+
+
+def test_cant_tell_answers():
+    assert is_answer("material|parameter") and is_answer("machine|material|parameter")
+    for bad in ("parameter|material", "material|none", "material|material", "glue"):
+        assert not is_answer(bad)
+
+
+def test_causes_that_start_on_the_same_lot_cannot_be_told_apart(lines):
+    # The temperature step and the unusual material lot start together: nothing in the data
+    # says which one moved the metric, so neither investigator may pick one by its own order.
+    case, _, seen, series = find(lines, "hard/parameter_with_simultaneous_decoy-00")
+    cfg = lines[case.line]
+    assert tool_rules(cfg, case, seen, series) == "material|parameter"
+    assert causal_triage(cfg, case, seen, series) == "material|parameter"
+
+
+def test_blame_stats_counts_cant_tell_on_its_own():
+    answers = pd.DataFrame({"investigator": "x", "cause": ["material", "parameter"],
+                            "answer": ["material|parameter", "machine|material"]})
+    answers["correct"] = answers["cause"] == answers["answer"]
+    row = blame_stats(answers).iloc[0]
+    assert row["correct"] == 0 and row["can't tell on a fault"] == 1
+    assert row["... truth among them"] == 0.5 and row["wrong cause on a fault"] == 0.5

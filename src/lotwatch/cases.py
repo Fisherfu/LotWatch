@@ -22,6 +22,15 @@ from .source import LineData
 from .store import Store
 
 ANSWERS = ("material", "parameter", "machine", "none")
+CAUSES = ANSWERS[:3]
+
+
+def is_answer(answer: str) -> bool:
+    """One of `ANSWERS`, or "can't tell": two or more causes, sorted and joined by "|", when
+    the data cannot tell them apart (e.g. "material|parameter")."""
+    parts = answer.split("|")
+    return answer in ANSWERS or (len(parts) > 1 and set(parts) <= set(CAUSES)
+                                 and parts == sorted(set(parts)))
 
 # name: (cases, cause, description)
 SCENARIOS = {
@@ -57,12 +66,13 @@ FIRST_SEED = 3000
 # sets. Build retries add 100000 per attempt, so the sets never overlap.
 # "hard" has its own scenarios (`HARD_SCENARIOS`); nothing was tuned on it either.
 # name: (first seed, case id prefix)
+# "hard2" repeats "hard" from new seeds: "can't tell" answers were added after seeing "hard".
 CASE_SETS = {"original": (FIRST_SEED, ""), "fresh": (5000, "fresh/"), "final": (7000, "final/"),
-             "hard": (9000, "hard/")}
+             "hard": (9000, "hard/"), "hard2": (11000, "hard2/")}
 
 
 def scenarios_of(case_set: str) -> dict[str, tuple[int, str, str]]:
-    return HARD_SCENARIOS if case_set == "hard" else SCENARIOS
+    return HARD_SCENARIOS if case_set.startswith("hard") else SCENARIOS
 LATE_HIT = 8  # machine_late asks at this flagged lot, or the last one if there are fewer
 
 

@@ -275,7 +275,7 @@ def assess(checks: dict) -> dict[str, str | None]:
 def tool_rules(cfg: LineConfig, case: Case, data: LineData, series: pd.DataFrame) -> str:
     """Baseline investigator: call every tool, fill the check form from the summaries, apply
     `assess`. A parameter or material lot whose start is closest to the metric's wins; a machine
-    only if neither fits."""
+    only if neither fits. Equally close starts cannot be told apart: both are answered."""
     box = Toolbox(cfg, case, data, series)
     box.call("metric_history", {})
     for p in box.station.params:
@@ -306,5 +306,6 @@ def tool_rules(cfg: LineConfig, case: Case, data: LineData, series: pd.DataFrame
     if "material" in fits:
         timed.append((abs(checks["material"]["started_lots_ago"] - metric_ago), "material"))
     if timed:
-        return min(timed)[1]
+        best = min(gap for gap, _ in timed)
+        return "|".join(sorted({cause for gap, cause in timed if gap == best}))
     return "machine" if "machine" in fits else "none"

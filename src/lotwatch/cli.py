@@ -38,7 +38,7 @@ def main() -> None:
     p_cases = sub.add_parser("cases-evaluate",
                              help="score triage and the rules baseline on investigation cases with a known cause")
     p_cases.add_argument("--answers", help="also write every answer to this CSV file")
-    p_cases.add_argument("--set", default="original", choices=["original", "fresh", "final", "hard"],
+    p_cases.add_argument("--set", default="original", choices=["original", "fresh", "final", "hard", "hard2"],
                          help="case set; fresh, final and hard come from seeds nothing was "
                               "tuned on, and hard has smaller faults and simultaneous decoys")
     p_later = sub.add_parser("cases-later",
@@ -46,7 +46,7 @@ def main() -> None:
                                   "flagged lot, and score triage, rules and causal triage")
     p_later.add_argument("--answers", help="also write every answer to this CSV file")
     p_later.add_argument("--sets", default="original,fresh",
-                         help="case sets, comma-separated (original, fresh, final, hard)")
+                         help="case sets, comma-separated (original, fresh, final, hard, hard2)")
     p_agent = sub.add_parser("agent-evaluate",
                              help="score the LLM agent and triage on investigation cases")
     p_agent.add_argument("--model", default="qwen3:4b-instruct", help="Ollama model name")
