@@ -381,10 +381,52 @@ from new seeds:
 - On the earlier sets only one answer changed: a tie on the final set that the rules had won by
   name order. The final-set numbers in [Causal triage](#causal-triage) include this change.
 
+### Causal triage version 2
+
+Version 2 (`causal_v2`) makes two changes, built on the original build cases and on `hard`:
+
+- **A parameter also counts when its EWMA is off.** A lot is exposed when the parameter is
+  beyond 3σ or when an EWMA of its z is beyond its limit (λ = 0.2 and L = 3, the textbook
+  defaults also used on Tennessee Eastman). A sustained step below 3σ then counts after a few lots.
+- **An ordinary material lot is left out of the fit.** It cannot be named anyway, and kept in,
+  it shared the effect of a cause that began inside it (the weak spot seen on the final set).
+
+Tried first and rejected: putting each parameter's and material lot's z into the regression
+directly. In this simulator a parameter's ordinary noise does not move the metric, so that noise
+diluted every slope; temperature steps on the build cases fell to 0%.
+
+Scored once on two new sets, `final2` (the standard scenarios) and `hard3`:
+
+| Investigator | final2 (72) | hard3 (80) |
+|---|---|---|
+| Rules on the agent's tools | 81.9% | 31.2% |
+| Causal triage | 69.4% | 31.2% |
+| Causal triage v2 | 69.4% | 33.8% |
+| Two-stage | 84.7% | 37.5% |
+| Two-stage with v2 | 84.7% | 40.0% |
+
+Asked later on `hard3`, half-size material and temperature faults (16 per point):
+
+| Asked at flagged lot | 1 | 3 | 5 | 8 |
+|---|---|---|---|---|
+| Causal triage | 19% | 25% | 25% | 25% |
+| Causal triage v2 | 31% | 44% | 50% | 56% |
+
+- **On the standard scenarios nothing changes:** v2 gives the same answers on `final2`, and one
+  fewer right answer at the 3rd and at the 5th flagged lot when asked later.
+- **Half-size faults now gain evidence over time;** version 1 stayed at 25%. Faults at 0.35
+  size (a 1.2σ shift, a 2.1σ trace) stay unseen.
+- **What is left:** a small step that begins in the second half of the window and persists looks
+  much like the trend term, so the two share the effect. Dropping the trend would cost nothing
+  in this simulator, but on a real line it would blame a machine for drift shared by all
+  machines, so it stays.
+
 ```bash
 lotwatch harder-evaluate                  # about a minute
 lotwatch cases-evaluate --set hard2
 lotwatch cases-later --sets hard2
+lotwatch cases-evaluate --set hard3       # causal triage v2: final2 and hard3
+lotwatch cases-later --sets hard3
 ```
 
 ## Tennessee Eastman Process
@@ -539,7 +581,8 @@ and replace `SyntheticSource` in `pipeline.py`.
   candidates it is given: a cause outside the parameter, material and machine lists can still
   mislead it.
 - Every investigator calls a parameter or material lot unusual only beyond 3σ, so causes with
-  smaller traces are missed ([Harder faults](#harder-faults)).
+  smaller traces are missed; causal triage v2 adds an EWMA for parameters, which catches
+  half-size steps only ([Harder faults](#harder-faults)).
 - The investigation cases are synthetic, and the agent's timing rule was written knowing how
   they are built. Its scores show what the method can do, not what it will do in a plant.
 - The dashboard has no login and binds to localhost only.
@@ -557,8 +600,9 @@ and replace `SyntheticSource` in `pipeline.py`.
 - [x] LLM agent that investigates an alert, scored with the same harness
 - [ ] LLM agent on real-looking messy data, where fixed rules break down
 - [x] Causal methods compared with the current association-based triage
-- [ ] Causal triage with ordinary material lots left out of the fit, scored on new cases
-- [ ] Causal triage on continuous traces, so causes below 3σ can be seen
+- [x] Causal triage with ordinary material lots left out of the fit, scored on new cases
+- [x] Causal triage that sees parameter steps below 3σ (EWMA exposure; half-size steps only)
+- [ ] Material lots whose property is only slightly off (one value per lot, so no EWMA helps)
 
 ## References
 

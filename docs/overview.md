@@ -55,7 +55,7 @@ The injected faults are large; on smaller ones every method degrades (README, Ha
 ## Check it yourself
 
 ```bash
-pip install -e ".[dev]" && pytest          # 92 tests, no model or network needed
+pip install -e ".[dev]" && pytest          # 96 tests, no model or network needed
 lotwatch evaluate --line DEMO-A --seeds 30 # monitoring results
 lotwatch cases-evaluate                    # triage, rules and causal triage on all 72 cases
 lotwatch cases-evaluate --set final        # the third set, where the two-stage score comes from

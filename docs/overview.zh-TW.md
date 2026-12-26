@@ -42,7 +42,7 @@
 ## 自己驗證
 
 ```bash
-pip install -e ".[dev]" && pytest          # 92 個測試，不需要模型或網路
+pip install -e ".[dev]" && pytest          # 96 個測試，不需要模型或網路
 lotwatch evaluate --line DEMO-A --seeds 30 # 監控結果
 lotwatch cases-evaluate                    # triage、規則與因果排查，72 題全部
 lotwatch cases-evaluate --set final        # 第三組題目，兩段式的分數出自這裡
