@@ -16,8 +16,8 @@ from .tools import tool_rules
 from .triage import triage, triage_alert
 
 
-def _one_seed(cfg: LineConfig, seed: int, by_part: bool) -> list[dict]:
-    source = SyntheticSource(cfg, seed)
+def _one_seed(cfg: LineConfig, seed: int, by_part: bool, faults=True) -> list[dict]:
+    source = SyntheticSource(cfg, seed, faults)
     data = source.fetch()
     result = run(cfg, data, by_part)
     events = result.events[result.events["kind"] == "spc"]
@@ -31,6 +31,7 @@ def _one_seed(cfg: LineConfig, seed: int, by_part: bool) -> list[dict]:
         metric, cause = t["metric"].iloc[0], t["cause"].iloc[0]
         hits = events[(events["subject"] == metric) & events["lot_id"].isin(t["lot_id"])]
         row = {"fault": fault_id, "cause": cause, "detected": len(hits) > 0,
+               "flagged_share": hits["lot_id"].nunique() / len(t),
                "delay_lots": None, "triage_first": None, "triage_alert": None}
         if len(hits):
             first = hits.iloc[0]["lot_id"]
@@ -69,6 +70,41 @@ def evaluate(cfg: LineConfig, seeds: int = 30) -> tuple[pd.DataFrame, pd.DataFra
         overall.append({"limits": name, "detected": df["detected"].mean(),
                         "false_alarm_rate": sum(rates) / len(rates)})
     return pd.DataFrame(overall), pd.DataFrame(detail)
+
+
+HARDER_SCALES = (1.0, 0.75, 0.5, 0.35, 0.25, 0.0)
+
+
+def evaluate_harder(cfg: LineConfig, scales=HARDER_SCALES, seeds: int = 30) -> pd.DataFrame:
+    """Per-part limits and triage on smaller faults, apart or all starting together.
+
+    Each scale shrinks every fault's shift and its cause's trace (see `simulate.plan_faults`).
+    Scale 0 keeps the fault windows but moves nothing: what is "detected" there is chance.
+    Returns, per layout, scale and cause: share of faults detected, share of fault lots
+    flagged, median delay, and triage correct at the first flagged lot and over the alert.
+    """
+    from .simulate import plan_faults
+
+    rows = []
+    for together in (False, True):
+        for scale in scales:
+            faults = plan_faults(cfg.n_lots, scale, together)
+            sizes = {f.cause: f.size for f in faults}
+            for s in range(seeds):
+                for r in _one_seed(cfg, 1000 + s, True, faults):
+                    rows.append({"faults": "together" if together else "apart",
+                                 "scale": scale, "shift_sigma": sizes[r["cause"]], **r})
+    df = pd.DataFrame(rows)
+    keys = ["faults", "scale", "cause"]
+    found = df[df["detected"]]
+    table = df.groupby(keys, sort=False).agg(
+        shift_sigma=("shift_sigma", "first"), detected=("detected", "mean"),
+        flagged_share=("flagged_share", "mean")).reset_index()
+    extra = found.groupby(keys, sort=False).agg(
+        median_delay_lots=("delay_lots", "median"),
+        triage_first=("triage_first", lambda x: x.astype(float).mean()),
+        triage_alert=("triage_alert", lambda x: x.astype(float).mean())).reset_index()
+    return table.merge(extra, on=keys, how="left")
 
 
 def evaluate_rules(seeds: int = 30) -> tuple[pd.DataFrame, pd.DataFrame]:

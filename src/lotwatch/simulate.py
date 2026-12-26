@@ -27,18 +27,29 @@ class Fault:
     # False: a decoy. The cause leaves its trace (a parameter step, an unusual material lot)
     # but the metric does not move and no lot is labelled.
     effect: bool = True
+    # The trace: how far the parameter or the material property moves, in its own sigma.
+    trace: float = 6.0
 
 
-def plan_faults(n_lots: int) -> list[Fault]:
-    """One fault per cause, all after the period used to estimate limits."""
+def plan_faults(n_lots: int, scale: float = 1.0, together: bool = False) -> list[Fault]:
+    """One fault per cause, all after the period used to estimate limits.
+
+    `scale` shrinks each fault's shift and its cause's trace by the same factor, as a smaller
+    upset of the same process would. `together` starts all three at the same lot, so each is
+    a simultaneous decoy for the others; by default they never overlap.
+    """
     def at(x: float) -> int:
         return int(n_lots * x)
 
     first = at(0.50) // LOTS_PER_MATERIAL * LOTS_PER_MATERIAL
+    starts = (first, first, first) if together else (first, at(0.65), at(0.80))
+    trace = 6.0 * scale
     return [
-        Fault("F1", "material", "part_weight_g", first, first + LOTS_PER_MATERIAL, 3.5),
-        Fault("F2", "parameter", "wall_mm", at(0.65), at(0.65) + 45, 3.5),
-        Fault("F3", "machine", "coat_um", at(0.80), at(0.95), 5.0),
+        Fault("F1", "material", "part_weight_g", starts[0], starts[0] + LOTS_PER_MATERIAL,
+              3.5 * scale, trace=trace),
+        Fault("F2", "parameter", "wall_mm", starts[1], starts[1] + 45, 3.5 * scale,
+              trace=trace),
+        Fault("F3", "machine", "coat_um", starts[2], starts[2] + at(0.15), 5.0 * scale),
     ]
 
 
@@ -73,10 +84,10 @@ class SyntheticSource:
                 hit &= machine == cfg.machines[1]
                 size = f.size * np.clip((np.arange(n) - f.start) / (f.stop - f.start), 0, 1)
             elif f.cause == "material":
-                index[material_no[f.start]] = 6.0
+                index[material_no[f.start]] = f.trace
             elif f.cause == "parameter":
                 param = cfg.station_of(f.metric).params[0]
-                shift[param][hit] += 6.0
+                shift[param][hit] += f.trace
             if f.effect:
                 shift[f.metric][hit] += size[hit]
                 truth += [(lot, f.fault_id, f.cause, f.metric) for lot in lot_ids[hit]]

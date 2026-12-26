@@ -27,6 +27,11 @@ def main() -> None:
     p_eval = sub.add_parser("evaluate", help="score the engine against injected faults")
     p_eval.add_argument("--line", default="DEMO-A")
     p_eval.add_argument("--seeds", type=int, default=30)
+    p_hard = sub.add_parser("harder-evaluate",
+                            help="score per-part limits and triage on smaller faults, apart "
+                                 "or starting together")
+    p_hard.add_argument("--line", default="DEMO-A")
+    p_hard.add_argument("--seeds", type=int, default=30)
     p_rules = sub.add_parser("rules-evaluate",
                              help="score the rule gates on candidates with a known answer")
     p_rules.add_argument("--seeds", type=int, default=30)
@@ -89,6 +94,10 @@ def main() -> None:
             else evaluate_alerts(cfg, args.seeds)
         for table in tables:
             print(table.round(4).to_string(index=False), end="\n\n")
+    elif args.command == "harder-evaluate":
+        from .evaluate import evaluate_harder
+        table = evaluate_harder(load_lines(args.configs)[args.line], seeds=args.seeds)
+        print(table.round(3).to_string(index=False))
     elif args.command == "rules-evaluate":
         from .evaluate import evaluate_rules
         for table in evaluate_rules(args.seeds):
