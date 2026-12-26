@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from .alerts import ingest
-from .causal import causal_then_rules, causal_triage
+from .causal import causal_then_rules, causal_triage, causal_v2, v2_then_rules
 from .config import LineConfig
 from .engine import run
 from .simulate import SyntheticSource
@@ -231,7 +231,9 @@ INVESTIGATORS = {"triage (asked lot)": triage_first, "triage (whole alert)": tri
                  # Each candidate's effect with the others held fixed (causal.py).
                  "causal (adjusted effects)": causal_triage,
                  # Causal triage when it names a cause, otherwise the rules.
-                 "causal, else rules": causal_then_rules}
+                 "causal, else rules": causal_then_rules,
+                 # Version 2: EWMA parameter exposures, ordinary material lot left out.
+                 "causal v2": causal_v2, "causal v2, else rules": v2_then_rules}
 
 
 def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None,
@@ -277,7 +279,7 @@ def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None,
 
 
 LATER_INVESTIGATORS = ("triage (asked lot)", "rules on agent tools", "causal (adjusted effects)",
-                       "causal, else rules")
+                       "causal, else rules", "causal v2", "causal v2, else rules")
 
 
 def evaluate_later(lines: dict[str, LineConfig], investigators=None,

@@ -67,8 +67,11 @@ FIRST_SEED = 3000
 # "hard" has its own scenarios (`HARD_SCENARIOS`); nothing was tuned on it either.
 # name: (first seed, case id prefix)
 # "hard2" repeats "hard" from new seeds: "can't tell" answers were added after seeing "hard".
+# "final2" and "hard3" score causal triage version 2, built on the original build cases and on
+# "hard".
 CASE_SETS = {"original": (FIRST_SEED, ""), "fresh": (5000, "fresh/"), "final": (7000, "final/"),
-             "hard": (9000, "hard/"), "hard2": (11000, "hard2/")}
+             "hard": (9000, "hard/"), "hard2": (11000, "hard2/"), "final2": (13000, "final2/"),
+             "hard3": (15000, "hard3/")}
 
 
 def scenarios_of(case_set: str) -> dict[str, tuple[int, str, str]]:

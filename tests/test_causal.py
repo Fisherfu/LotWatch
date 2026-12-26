@@ -15,7 +15,7 @@ from lotwatch.cases import (
     is_answer,
     scenarios_of,
 )
-from lotwatch.causal import T_MIN, causal_then_rules, causal_triage, effects
+from lotwatch.causal import T_MIN, causal_then_rules, causal_triage, causal_v2, effects
 from lotwatch.config import load_lines
 from lotwatch.evaluate import blame_stats
 from lotwatch.tools import tool_rules
@@ -54,7 +54,7 @@ def test_one_exposed_lot_is_too_little_to_name_a_cause(lines):
     assert causal_triage(lines[case.line], case, seen, series) == "none"
 
 
-@pytest.mark.parametrize("case_set", ["fresh", "final", "hard"])
+@pytest.mark.parametrize("case_set", [n for n in CASE_SETS if n != "original"])
 def test_held_out_case_sets_are_separate(lines, case_set):
     seed, prefix = CASE_SETS[case_set]
     case, truth, *_ = next(all_cases(lines, case_set))
@@ -124,3 +124,19 @@ def test_blame_stats_counts_cant_tell_on_its_own():
     row = blame_stats(answers).iloc[0]
     assert row["correct"] == 0 and row["can't tell on a fault"] == 1
     assert row["... truth among them"] == 0.5 and row["wrong cause on a fault"] == 0.5
+
+
+def test_v2_leaves_an_ordinary_material_lot_out_and_sees_a_small_step(lines):
+    # A 1.75-sigma temperature step with a 3-sigma trace, asked at its 8th flagged lot: version 1
+    # sees no cause; version 2's EWMA exposure finds the step, and the ordinary material lot,
+    # which version 1 kept in the fit, no longer shares its effect.
+    seed = CASE_SETS["hard"][0] + scenarios_of("hard")["material_small"][0]
+    case, _, data, result, _ = _build(lines, "parameter_small", 0, seed, "hard", hit=8)
+    seen = as_of(data, case.lot_id)
+    series = result.series[result.series["lot_id"].isin(seen.lots["lot_id"])]
+    cfg = lines[case.line]
+    old, new = (by_cause(effects(cfg, case, seen, series, v2)) for v2 in (False, True))
+    assert not np.isnan(old["material"].t) and np.isnan(new["material"].t)
+    assert new["parameter"].exposed_lots > old["parameter"].exposed_lots
+    assert causal_triage(cfg, case, seen, series) == "none"
+    assert causal_v2(cfg, case, seen, series) == "parameter"
