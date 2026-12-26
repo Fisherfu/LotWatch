@@ -39,6 +39,35 @@ def _count(args: dict, name: str, default: int, top: int) -> int:
     return max(1, min(n, top))
 
 
+def parameter_z(cfg: LineConfig, data: LineData, param: str) -> pd.DataFrame:
+    """Every lot's value of one parameter, oldest first, with z from its part's first
+    `baseline_lots` lots. Shared by the tools and `causal.py`, so both see the same numbers."""
+    values = data.params[data.params["param"] == param][["lot_id", "value"]]
+    df = data.lots[["lot_id", "part", "finished_at"]].merge(values, on="lot_id")
+    df = df.sort_values(["finished_at", "lot_id"])
+    df["z"] = float("nan")
+    for _, g in df.groupby("part"):
+        limits = robust_limits(g["value"].head(cfg.baseline_lots))
+        if limits is not None:
+            df.loc[g.index, "z"] = limits.z(g["value"])
+    return df
+
+
+def material_z(data: LineData) -> pd.DataFrame:
+    """Material lots in order of first use, with the property's z against earlier material
+    lots only (from the sixth on; NaN before)."""
+    lots = data.lots.sort_values(["finished_at", "lot_id"])
+    used = lots.groupby("material_lot", sort=False).agg(
+        first_lot=("lot_id", "first"), lots_so_far=("lot_id", "size")).reset_index()
+    used["value"] = used["material_lot"].map(data.materials.set_index("material_lot")["value"])
+    used["z"] = float("nan")
+    for i in range(len(used)):
+        limits = robust_limits(used["value"].iloc[:i])  # earlier material lots only
+        if i >= 5 and limits is not None:
+            used.loc[used.index[i], "z"] = float(limits.z(used["value"].iloc[i]))
+    return used
+
+
 class Toolbox:
     def __init__(self, cfg: LineConfig, case: Case, data: LineData, series: pd.DataFrame):
         self.cfg, self.case, self.data = cfg, case, data
@@ -135,14 +164,7 @@ class Toolbox:
         param = args.get("param")
         if param not in self.station.params:
             raise ToolError(f"param must be one of: {', '.join(self.station.params)}")
-        values = self.data.params[self.data.params["param"] == param][["lot_id", "value"]]
-        df = self.data.lots[["lot_id", "part", "finished_at"]].merge(values, on="lot_id")
-        df = df.sort_values(["finished_at", "lot_id"])
-        df["z"] = float("nan")
-        for _, g in df.groupby("part"):
-            limits = robust_limits(g["value"].head(self.cfg.baseline_lots))
-            if limits is not None:
-                df.loc[g.index, "z"] = limits.z(g["value"])
+        df = parameter_z(self.cfg, self.data, param)
         # The change is the run of unusual lots that ends at the asked lot, over all history.
         z = df["z"].abs().to_numpy()
         run = 0
@@ -162,20 +184,11 @@ class Toolbox:
             df.tail(_count(args, "lots", 20, MAX_LOTS))[["lot_id", "part", "value", "z"]])
 
     def material_lots(self, args: dict) -> str:
-        lots = self.data.lots.sort_values(["finished_at", "lot_id"])
-        used = lots.groupby("material_lot", sort=False).agg(
-            first_lot=("lot_id", "first"), lots_so_far=("lot_id", "size")).reset_index()
-        prop = self.data.materials.set_index("material_lot")["value"]
-        used["value"] = used["material_lot"].map(prop)
         mean_z = self.series.groupby("material_lot")["z"].mean()
         # Name both z columns for what they measure: small models mixed them up.
         prop_z, metric_z = f"{self.cfg.material_property}_z", f"{self.case.metric}_mean_z"
+        used = material_z(self.data).rename(columns={"z": prop_z})
         used[metric_z] = used["material_lot"].map(mean_z)
-        used[prop_z] = float("nan")
-        for i in range(len(used)):
-            limits = robust_limits(used["value"].iloc[:i])  # earlier material lots only
-            if i >= 5 and limits is not None:
-                used.loc[used.index[i], prop_z] = float(limits.z(used["value"].iloc[i]))
         cols = ["material_lot", "value", prop_z, "first_lot", "lots_so_far", metric_z]
         mine = used.set_index("material_lot").loc[
             self.data.lots.set_index("lot_id").loc[self.case.lot_id, "material_lot"]]

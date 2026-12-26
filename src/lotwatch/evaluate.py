@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from .alerts import ingest
+from .causal import causal_then_rules, causal_triage
 from .config import LineConfig
 from .engine import run
 from .simulate import SyntheticSource
@@ -190,18 +191,22 @@ def triage_whole_alert(cfg: LineConfig, case, data, series: pd.DataFrame) -> str
 
 INVESTIGATORS = {"triage (asked lot)": triage_first, "triage (whole alert)": triage_whole_alert,
                  # The agent's tools and stated rules, applied by code: no language model.
-                 "rules on agent tools": tool_rules}
+                 "rules on agent tools": tool_rules,
+                 # Each candidate's effect with the others held fixed (causal.py).
+                 "causal (adjusted effects)": causal_triage,
+                 # Causal triage when it names a cause, otherwise the rules.
+                 "causal, else rules": causal_then_rules}
 
 
 def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None,
-                   split: str | None = None
+                   split: str | None = None, case_set: str = "original"
                    ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Score investigators on cases with a known cause.
 
     An investigator is `f(cfg, case, data, series) -> answer`, one of `cases.ANSWERS`. It gets
     the line's data and scored series only up to the lot the question is asked at.
 
-    `split` keeps only "dev" or "test" cases.
+    `split` keeps only "dev" or "test" cases. `case_set` picks one of `cases.CASE_SETS`.
 
     Returns (accuracy per scenario, accuracy per split, every answer).
     """
@@ -209,7 +214,7 @@ def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None,
 
     investigators = investigators or INVESTIGATORS
     rows = []
-    for case, truth, data, result in cases or all_cases(lines):
+    for case, truth, data, result in cases or all_cases(lines, case_set):
         if split and truth.split != split:
             continue
         cfg = lines[case.line]
@@ -233,6 +238,71 @@ def evaluate_cases(lines: dict[str, LineConfig], investigators=None, cases=None,
     by_split = answers.pivot_table(index="split", columns="investigator", values="correct",
                                    aggfunc="mean").reset_index()
     return by_scenario, by_split, answers
+
+
+LATER_INVESTIGATORS = ("triage (asked lot)", "rules on agent tools", "causal (adjusted effects)",
+                       "causal, else rules")
+
+
+def evaluate_later(lines: dict[str, LineConfig], investigators=None,
+                   case_sets=("original", "fresh")) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Score investigators on fault cases asked at their 1st, 3rd, 5th and 8th flagged lot,
+    over the given case sets. Returns (accuracy and precision per scenario and ask, every
+    answer)."""
+    from .cases import ANSWERS, as_of, asked_later
+
+    investigators = investigators or {k: INVESTIGATORS[k] for k in LATER_INVESTIGATORS}
+    rows = []
+    for case_set in case_sets:
+        for case, truth, data, result, asked in asked_later(lines, case_set=case_set):
+            cfg = lines[case.line]
+            seen = as_of(data, case.lot_id)
+            series = result.series[result.series["lot_id"].isin(seen.lots["lot_id"])]
+            ask = int(case.case_id.rpartition("@")[2])
+            for name, investigate in investigators.items():
+                answer = investigate(cfg, case, seen, series)
+                if answer not in ANSWERS:
+                    raise ValueError(f"{name} answered {answer!r} on {case.case_id}")
+                rows.append({"case": case.case_id, "set": case_set,
+                             "scenario": truth.scenario.replace(
+                    "machine_early", "machine"), "ask": ask, "asked": asked,
+                    "lot": int(case.lot_id.rpartition("-")[2]),
+                    "cause": truth.cause, "investigator": name, "answer": answer,
+                    "correct": answer == truth.cause})
+    answers = pd.DataFrame(rows)
+    # Lots finished (all parts) since the fault's first flagged lot: how much later "later" is.
+    base = answers["case"].str.rpartition("@")[0]
+    answers["lots_since_first_flag"] = answers["lot"] - answers.groupby(base)["lot"].transform(
+        "min")
+    named = answers.assign(named=answers["answer"] != "none")
+    keys = ["scenario", "ask", "investigator"]
+    table = named.groupby(keys, sort=False).agg(
+        cases=("case", "nunique"), correct=("correct", "mean"),
+        named=("named", "mean")).reset_index()
+    table["precision"] = named[named["named"]].groupby(keys, sort=False)["correct"].mean() \
+        .reindex(pd.MultiIndex.from_frame(table[keys])).to_numpy()
+    return table, answers
+
+
+def blame_stats(answers: pd.DataFrame) -> pd.DataFrame:
+    """Per investigator: how often it is right, and how far its named causes can be trusted.
+
+    precision: of the answers that name a cause, the share that name the right one.
+    wrong cause on a fault: names a cause, but the wrong one (a decoy, say).
+    says none on a fault: finds no cause although there is one.
+    blames something on a false alarm: names a cause where there is none.
+    """
+    rows = []
+    for name, a in answers.groupby("investigator", sort=False):
+        named, fault = a["answer"] != "none", a["cause"] != "none"
+        rows.append({
+            "investigator": name, "cases": len(a), "correct": a["correct"].mean(),
+            "precision": a.loc[named, "correct"].mean() if named.any() else float("nan"),
+            "wrong cause on a fault": (named & fault & ~a["correct"]).sum() / max(fault.sum(), 1),
+            "says none on a fault": (~named & fault).sum() / max(fault.sum(), 1),
+            "blames something on a false alarm": (named & ~fault).sum() / max((~fault).sum(), 1),
+        })
+    return pd.DataFrame(rows)
 
 
 def agent_stats(records) -> pd.DataFrame:

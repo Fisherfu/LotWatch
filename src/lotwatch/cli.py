@@ -33,6 +33,14 @@ def main() -> None:
     p_cases = sub.add_parser("cases-evaluate",
                              help="score triage and the rules baseline on investigation cases with a known cause")
     p_cases.add_argument("--answers", help="also write every answer to this CSV file")
+    p_cases.add_argument("--set", default="original", choices=["original", "fresh", "final"],
+                         help="case set; fresh and final come from seeds nothing was tuned on")
+    p_later = sub.add_parser("cases-later",
+                             help="ask fault cases again at their 1st, 3rd, 5th and 8th "
+                                  "flagged lot, and score triage, rules and causal triage")
+    p_later.add_argument("--answers", help="also write every answer to this CSV file")
+    p_later.add_argument("--sets", default="original,fresh",
+                         help="case sets, comma-separated (original, fresh, final)")
     p_agent = sub.add_parser("agent-evaluate",
                              help="score the LLM agent and triage on investigation cases")
     p_agent.add_argument("--model", default="qwen3:4b-instruct", help="Ollama model name")
@@ -86,10 +94,27 @@ def main() -> None:
         for table in evaluate_rules(args.seeds):
             print(table.round(3).to_string(index=False), end="\n\n")
     elif args.command == "cases-evaluate":
-        from .evaluate import evaluate_cases
-        by_scenario, by_split, answers = evaluate_cases(load_lines(args.configs))
+        from .evaluate import blame_stats, evaluate_cases
+        by_scenario, by_split, answers = evaluate_cases(load_lines(args.configs),
+                                                        case_set=args.set)
         print(by_scenario.round(3).to_string(index=False), end="\n\n")
-        print(by_split.round(3).to_string(index=False))
+        print(by_split.round(3).to_string(index=False), end="\n\n")
+        print(blame_stats(answers).round(3).to_string(index=False))
+        if args.answers:
+            answers.to_csv(args.answers, index=False)
+    elif args.command == "cases-later":
+        from .evaluate import blame_stats, evaluate_later
+        table, answers = evaluate_later(load_lines(args.configs),
+                                        case_sets=tuple(args.sets.split(",")))
+        wide = table.pivot_table(index=["scenario", "ask"], columns="investigator",
+                                 values="correct", sort=False)
+        print(wide.round(3).to_string(), end="\n\n")
+        for ask, a in answers.groupby("ask"):
+            lots = a["lots_since_first_flag"].median()
+            print(f"asked at flagged lot {ask} (the fault's last if it has fewer), median "
+                  f"{lots:g} lots after the first:")
+            print(blame_stats(a).drop(columns="blames something on a false alarm")
+                  .round(3).to_string(index=False), end="\n\n")
         if args.answers:
             answers.to_csv(args.answers, index=False)
     elif args.command == "agent-evaluate":

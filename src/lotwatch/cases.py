@@ -36,6 +36,12 @@ SCENARIOS = {
 }
 LINES = ("DEMO-A", "DEMO-B")
 FIRST_SEED = 3000
+# More sets of the same scenarios, from seeds nothing was built or tuned on. Every case in them is
+# held out (split: the set's name). "fresh" scored causal triage. "final" was added afterwards to
+# score the two-stage investigator, whose design was chosen after seeing answers on the first two
+# sets. Build retries add 100000 per attempt, so the sets never overlap.
+# name: (first seed, case id prefix)
+CASE_SETS = {"original": (FIRST_SEED, ""), "fresh": (5000, "fresh/"), "final": (7000, "final/")}
 LATE_HIT = 8  # machine_late asks at this flagged lot, or the last one if there are fewer
 
 
@@ -101,8 +107,10 @@ def _alert_lots(cfg: LineConfig, events: pd.DataFrame, lot: pd.Series, metric: s
     return tuple(match["lots"])
 
 
-def _try(cfg: LineConfig, scenario: str, seed: int, case_id: str
-         ) -> tuple[Case, LineData, Result] | None:
+def _try(cfg: LineConfig, scenario: str, seed: int, case_id: str, hit: int | None = None
+         ) -> tuple[Case, LineData, Result, int] | None:
+    """(case, data, result, which flagged lot the question is asked at). `hit` asks a fault
+    case at that flagged lot of the fault, or the last one if there are fewer."""
     rng = np.random.default_rng(seed)
     faults, metric = _plan(scenario, cfg, rng)
     source = SyntheticSource(cfg, seed, faults)
@@ -112,7 +120,8 @@ def _try(cfg: LineConfig, scenario: str, seed: int, case_id: str
     if scenario == "none":
         if events.empty:
             return None
-        hit = events.iloc[int(rng.integers(len(events)))]
+        asked = int(rng.integers(len(events)))
+        hit = events.iloc[asked]
         metric = hit["subject"]
     else:
         hits = events[(events["subject"] == metric)
@@ -120,36 +129,50 @@ def _try(cfg: LineConfig, scenario: str, seed: int, case_id: str
         if hits.empty:
             return None
         k = min(LATE_HIT, len(hits)) - 1 if scenario == "machine_late" else 0
+        if hit is not None:
+            k = min(hit, len(hits)) - 1
+        asked = k
         hit = hits.iloc[k]
     lot = data.lots.set_index("lot_id").loc[hit["lot_id"]]
     lot["lot_id"] = hit["lot_id"]
     case = Case(case_id, cfg.code, metric, lot["part"], hit["lot_id"],
                 _alert_lots(cfg, events, lot, metric))
-    return case, data, result
+    return case, data, result, asked + 1
 
 
-def build(lines: dict[str, LineConfig], scenario: str, index: int, seed: int
-          ) -> tuple[Case, Truth, LineData, Result]:
+def build(lines: dict[str, LineConfig], scenario: str, index: int, seed: int,
+          case_set: str = "original") -> tuple[Case, Truth, LineData, Result]:
     """One case. If the alert never fires for this seed, the next seed is tried."""
+    return _build(lines, scenario, index, seed, case_set)[:4]
+
+
+def _build(lines: dict[str, LineConfig], scenario: str, index: int, seed: int,
+           case_set: str = "original", hit: int | None = None
+           ) -> tuple[Case, Truth, LineData, Result, int]:
+    """`build`, plus which flagged lot it is asked at. `hit`: see `asked_later`."""
     cfg = lines[LINES[index % len(LINES)]]
-    case_id = f"{scenario}-{index:02d}"
+    case_id = f"{CASE_SETS[case_set][1]}{scenario}-{index:02d}"
+    if hit is not None:
+        case_id += f"@{hit}"
     for attempt in range(20):
-        found = _try(cfg, scenario, seed + 100_000 * attempt, case_id)
+        found = _try(cfg, scenario, seed + 100_000 * attempt, case_id, hit)
         if found:
-            case, data, result = found
-            split = "dev" if index % 3 == 0 else "test"
+            case, data, result, asked = found
+            split = (case_set if case_set != "original"
+                     else "dev" if index % 3 == 0 else "test")
             truth = Truth(case_id, split, scenario, SCENARIOS[scenario][1],
                           seed + 100_000 * attempt)
-            return case, truth, data, result
+            return case, truth, data, result, asked
     raise RuntimeError(f"{case_id}: no alert in 20 seeds")
 
 
-def all_cases(lines: dict[str, LineConfig]):
-    """Yield (Case, Truth, LineData, Result) for every case, in a fixed order."""
-    seed = FIRST_SEED
+def all_cases(lines: dict[str, LineConfig], case_set: str = "original"):
+    """Yield (Case, Truth, LineData, Result) for every case of one of `CASE_SETS`, in a fixed
+    order."""
+    seed = CASE_SETS[case_set][0]
     for scenario, (count, _, _) in SCENARIOS.items():
         for index in range(count):
-            yield build(lines, scenario, index, seed)
+            yield build(lines, scenario, index, seed, case_set)
             seed += 1
 
 
@@ -169,17 +192,39 @@ def as_of(data: LineData, lot_id: str) -> LineData:
 
 def find(lines: dict[str, LineConfig], case_id: str):
     """(Case, Truth, data up to the asked lot, scored series up to it) for one case id."""
-    scenario, _, index = case_id.rpartition("-")
+    case_set = next((name for name, (_, prefix) in CASE_SETS.items()
+                     if prefix and case_id.startswith(prefix)), "original")
+    seed, prefix = CASE_SETS[case_set]
+    scenario, _, index = case_id.removeprefix(prefix).rpartition("-")
     if scenario not in SCENARIOS or not index.isdigit():
         raise KeyError(f"unknown case {case_id!r}")
-    seed = FIRST_SEED
     for name, (count, _, _) in SCENARIOS.items():
         if name == scenario:
             if int(index) >= count:
                 raise KeyError(f"unknown case {case_id!r}")
-            case, truth, data, result = build(lines, scenario, int(index), seed + int(index))
+            case, truth, data, result = build(lines, scenario, int(index), seed + int(index),
+                                              case_set)
             seen = as_of(data, case.lot_id)
             return case, truth, seen, result.series[
                 result.series["lot_id"].isin(seen.lots["lot_id"])]
         seed += count
     raise KeyError(case_id)
+
+
+LATER = (1, 3, 5, 8)
+LATER_SCENARIOS = ("material", "parameter", "machine_early", "material_with_decoy",
+                   "parameter_with_decoy")
+
+
+def asked_later(lines: dict[str, LineConfig], hits=LATER, case_set: str = "original"):
+    """Every fault case asked again at its 1st, 3rd, 5th and 8th flagged lot: more lots carry
+    the cause each time, so investigators have more evidence. Yields (Case, Truth, LineData,
+    Result, flagged lot asked at); a fault with fewer flagged lots is asked at its last one.
+    machine_early stands for both machine scenarios: they differ only in when they are asked."""
+    seed = CASE_SETS[case_set][0]
+    for scenario, (count, _, _) in SCENARIOS.items():
+        for index in range(count):
+            if scenario in LATER_SCENARIOS:
+                for k in hits:
+                    yield _build(lines, scenario, index, seed, case_set, k)
+            seed += 1
