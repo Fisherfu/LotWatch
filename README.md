@@ -429,6 +429,33 @@ lotwatch cases-evaluate --set hard3       # causal triage v2: final2 and hard3
 lotwatch cases-later --sets hard3
 ```
 
+### The LLM agent on the hard set
+
+Agent v4 ran unchanged on `hard`, its first look at small or simultaneous faults (80 cases, 95 s
+each on the median). It names one cause or none; it cannot answer "can't tell":
+
+| Investigator | Correct | Precision (one cause named) | Wrong cause on a fault | Says none on a fault | Blames something on a false alarm |
+|---|---|---|---|---|---|
+| Agent v4 | 48.8% | 62.5% | 20.3% | 40.6% | 12.5% |
+| Rule-based triage | 43.8% | 55.9% | 23.4% | 46.9% | 0% |
+| Rules on the agent's tools | 33.8% | 78.6% | 4.7% | 43.8% | 0% |
+| Causal triage v2 | 35.0% | 81.2% | 3.1% | 54.7% | 6.2% |
+| Two-stage with v2 | 40.0% | 81.0% | 4.7% | 37.5% | 6.2% |
+
+- **The lead comes from leaning towards material.** On the 24 cases where a material lot and a
+  temperature step start on the same lot, the agent answered material 21 times: all 12 material
+  faults right, 3 of 12 temperature faults. Nothing in those lots tells the two apart, which the
+  rules and causal triage now say.
+- **On the other 56 cases the agent is last:** 42.9%, against 44.6% for triage, 48.2% for the
+  rules and 53.6% for two-stage with v2.
+- **Small traces defeat it too:** 0.35-size material lots 1 of 8, temperature steps 2 of 8.
+- **It blames more false alarms:** 2 of 16, both on a material lot, where the rules blame none.
+
+```bash
+lotwatch agent-evaluate --set hard --out var/agent/hard.jsonl   # about 2 hours on a 4 GB GPU
+python scripts/agent_hard.py        # scores the logged run against the other investigators
+```
+
 ## Tennessee Eastman Process
 
 The same Nelson rules on the Tennessee Eastman Process (Rieth et al. 2017; 500 testing runs per
@@ -599,6 +626,7 @@ and replace `SyntheticSource` in `pipeline.py`.
 - [x] Investigation cases with decoys and false alarms, scored for rule-based triage
 - [x] LLM agent that investigates an alert, scored with the same harness
 - [ ] LLM agent on real-looking messy data, where fixed rules break down
+- [x] LLM agent scored on the hard set (it leans towards material, and cannot say "can't tell")
 - [x] Causal methods compared with the current association-based triage
 - [x] Causal triage with ordinary material lots left out of the fit, scored on new cases
 - [x] Causal triage that sees parameter steps below 3σ (EWMA exposure; half-size steps only)

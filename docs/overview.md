@@ -28,6 +28,7 @@ or public.
 | Does the LLM agent help? | 91.3% right on 46 held-out cases, against 67.4% for rule-based triage; code applying the same tools and rules scores 89.1% |
 | Does causal triage help? | Alone it rarely names a wrong cause but often says "none" at the first flagged lot. Used first, with the rules as fallback: 90.3% on 72 new cases against 87.5%, and 100% from the third flagged lot on |
 | And with smaller or simultaneous faults? | Every investigator misses causes whose trace is below 3σ: 36% to 49% right on 80 harder cases. When two causes start together, the rules and causal triage now answer "can't tell", and name a wrong cause for 2% to 5% of faults instead of 14% to 22% |
+| And the LLM agent on those? | 48.8%, the top score, but by leaning towards material when two causes start together; on the other 56 cases it is last (42.9%), and it names a wrong cause for 20% of faults |
 
 ## Decisions worth asking about
 

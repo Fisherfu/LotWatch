@@ -56,6 +56,8 @@ def main() -> None:
     p_agent.add_argument("--ctx", type=int, default=8192, help="context window, tokens")
     p_agent.add_argument("--temperature", type=float, default=0.0)
     p_agent.add_argument("--split", choices=["dev", "test"], default="dev")
+    p_agent.add_argument("--set", help="score every case of this case set instead of a split "
+                                       "of the original set (e.g. hard)")
     p_agent.add_argument("--out", help="write every run (JSON lines) to this file")
     p_inv = sub.add_parser("investigate", help="run the LLM agent on one case and show it")
     p_inv.add_argument("case", help="case id, e.g. parameter_with_decoy-01")
@@ -149,7 +151,7 @@ def main() -> None:
 
         by_scenario, by_split, _ = evaluate_cases(
             load_lines(args.configs), {**INVESTIGATORS, f"agent {args.model}": logged},
-            split=args.split)
+            split=None if args.set else args.split, case_set=args.set or "original")
         print(by_scenario.round(3).to_string(index=False), end="\n\n")
         print(by_split.round(3).to_string(index=False), end="\n\n")
         print(agent_stats(agent.records).round(3).T.to_string(header=False))
