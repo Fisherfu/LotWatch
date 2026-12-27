@@ -10,6 +10,12 @@ reads the numbers right but judges them wrong. On either problem the model is to
 wrong and answers again, up to `MAX_RETRIES` times; every answer is kept. Every run keeps a record (steps, tool
 errors, misreadings, tokens, time) so the agent can be scored, not just tried.
 
+Version 5 (`Agent(model, v5=True)`) may answer "can't tell" (`material|parameter`) when a
+parameter and a material lot both fit and started equally close to the metric; otherwise the
+closer one wins, as in `tools.decide`. Its rule check also sends back a single cause that leaves
+out an equally close one, and an answer still breaking the rules after every retry is settled
+(`settle`): causes its checks rule out are dropped, and a tie is answered as one.
+
 Models plug in through `ChatModel`: `OllamaChat` for a local open model, and a scripted fake
 in the tests, so CI never needs a model.
 """
@@ -23,10 +29,10 @@ from typing import Protocol
 
 import pandas as pd
 
-from .cases import ANSWERS, Case
+from .cases import ANSWERS, Case, is_answer
 from .config import LineConfig
 from .source import LineData
-from .tools import Toolbox, ToolError, assess
+from .tools import Toolbox, ToolError, assess, start_gaps
 
 MAX_TOOL_CALLS = 8
 MAX_RETRIES = 2  # answers sent back: misread checks, or a cause its own checks rule out
@@ -53,13 +59,22 @@ How to investigate:
 - If several fit, pick the one with the clearest evidence. If none fits, answer none.
 - When you have checked every candidate, stop calling tools and say what you found."""
 
+V4_PICK = "- If several fit, pick the one with the clearest evidence. If none fits, answer none."
+V5_PICK = """- If several fit, a parameter or material lot beats a machine. If a parameter and the
+  material lot both fit, pick the one that started closer to when the metric moved. If they
+  started equally close, the data cannot tell them apart: answer material|parameter.
+- If none fits, answer none."""
+assert V4_PICK in SYSTEM
+SYSTEM_V5 = SYSTEM.replace(V4_PICK, V5_PICK)
+TIE = "material|parameter"
+
 FINAL = """Give your conclusion as JSON. First fill in "checks", copying each value from the
 Summary line of the tool that showed it; use null for anything no tool showed. Then pick the
 cause by the rules above. Cite only lots and numbers that appear in the tool results, and in
 each evidence item name the tool that showed it."""
 
 
-def answer_schema(box: Toolbox) -> dict:
+def answer_schema(box: Toolbox, v5: bool = False) -> dict:
     """The final answer. `checks` comes first, so the model reads before it decides."""
     def maybe(schema: dict) -> dict:
         return {"anyOf": [schema, {"type": "null"}]}
@@ -79,6 +94,8 @@ def answer_schema(box: Toolbox) -> dict:
     causes = list(ANSWERS)
     if box.station.uses_material:
         checks["material"] = obj({"asked_lot_property_z": number, "started_lots_ago": count})
+        if v5:
+            causes.append(TIE)
     else:
         causes.remove("material")  # this station uses no material: not a possible answer
     return obj({
@@ -133,6 +150,7 @@ class Record:
     case_id: str
     model: str
     cause: str = "none"
+    model_cause: str = ""         # version 5: the model's last answer, before `settle`
     evidence: list[dict] = field(default_factory=list)
     summary: str = ""
     tool_calls: list[dict] = field(default_factory=list)  # name, args, result or error
@@ -239,18 +257,55 @@ RETRY_RULES = """Your checks rule out the cause you chose, by the rules in your 
 {why}. Decide the cause again by the rules. If no candidate fits, the answer is none."""
 
 
-def rule_violations(cause: str, checks: dict) -> list[str]:
+def rule_violations(cause: str, checks: dict, v5: bool = False) -> list[str]:
     """Why the chosen cause breaks the rules, judged on the model's own readings. "none" is
-    never ruled out: the check stops unsupported causes, it does not pick one."""
-    why = assess(checks).get(cause) if cause != "none" else None
-    return [why] if why else []
+    never ruled out: the check stops unsupported causes, it does not pick one.
+
+    Version 5 also checks the choice between a parameter and a material lot that both fit: the
+    one that started closer to the metric wins, and equally close ones are answered together."""
+    if not v5:
+        why = assess(checks).get(cause) if cause != "none" else None
+        return [why] if why else []
+    if cause == "none":
+        return []
+    verdict, parts = assess(checks), cause.split("|")
+    out = [verdict[c] for c in parts if verdict.get(c)]
+    gaps = start_gaps(checks)
+    if out or not set(parts) & set(gaps):
+        return out
+    best = min(gaps.values())
+    closest = sorted(c for c, gap in gaps.items() if gap == best)
+    if any(gaps.get(c, best) > best for c in parts):
+        out.append(f"{' and '.join(closest)} started closer to when the metric moved")
+    elif missing := [c for c in closest if c not in parts]:
+        out.append(f"{' and '.join(missing)} also fits and started as close: the data cannot "
+                   f"tell them apart, so the answer is {'|'.join(closest)}")
+    return out
+
+
+def settle(cause: str, checks: dict) -> str:
+    """Version 5's last word on an answer that still breaks the rules after every retry, judged
+    on the model's own readings: causes they rule out are dropped, a parameter or material lot
+    that started farther from the metric gives way to the closer one, and equally close ones are
+    answered together. It names a cause the model did not name only in place of, or beside, one
+    it did; an answer of none stays none. Not applied while checks are misread: then the readings
+    themselves are in doubt."""
+    if cause == "none":
+        return cause
+    verdict = assess(checks)
+    kept = [c for c in cause.split("|") if verdict.get(c) is None]
+    gaps = start_gaps(checks)
+    if set(kept) & set(gaps):
+        best = min(gaps.values())
+        kept = [c for c in kept if c not in gaps] + [c for c, g in gaps.items() if g == best]
+    return "|".join(sorted(set(kept))) or "none"
 
 
 class Agent:
     """An investigator for `evaluate.evaluate_cases`. Keeps one `Record` per case."""
 
-    def __init__(self, model: ChatModel, max_tool_calls: int = MAX_TOOL_CALLS):
-        self.model, self.max_tool_calls = model, max_tool_calls
+    def __init__(self, model: ChatModel, max_tool_calls: int = MAX_TOOL_CALLS, v5: bool = False):
+        self.model, self.max_tool_calls, self.v5 = model, max_tool_calls, v5
         self.records: list[Record] = []
 
     def __call__(self, cfg: LineConfig, case: Case, data: LineData,
@@ -264,22 +319,22 @@ class Agent:
         record.context_full |= bool(reply.get("context_full"))
         return reply["message"]
 
-    @staticmethod
-    def _read_final(record: Record, content: str, box: Toolbox) -> None:
+    def _read_final(self, record: Record, content: str, box: Toolbox) -> None:
         # Start clean: an answer that does not parse must not inherit the one sent back.
         record.bad_final, record.misreads, record.violations = False, [], []
         record.cause, record.evidence, record.summary, record.checks = "none", [], "", {}
         try:
             answer = json.loads(content)
-            if answer.get("cause") not in ANSWERS:
-                raise ValueError(answer.get("cause"))
+            cause = answer.get("cause")
+            if not (cause in ANSWERS or self.v5 and cause == TIE and is_answer(cause)):
+                raise ValueError(cause)
             record.cause = answer["cause"]
             record.evidence = [e for e in answer.get("evidence", []) if isinstance(e, dict)]
             record.summary = str(answer.get("summary", ""))
             if isinstance(answer.get("checks"), dict):
                 record.checks = answer["checks"]
                 record.misreads = misread_checks(record.checks, box.facts)
-            record.violations = rule_violations(record.cause, record.checks)
+            record.violations = rule_violations(record.cause, record.checks, self.v5)
         except (ValueError, AttributeError):
             record.bad_final = True
 
@@ -288,7 +343,7 @@ class Agent:
         start = time.perf_counter()
         box = Toolbox(cfg, case, data, series)
         record = Record(case.case_id, self.model.name)
-        messages = [{"role": "system", "content": SYSTEM},
+        messages = [{"role": "system", "content": SYSTEM_V5 if self.v5 else SYSTEM},
                     {"role": "user", "content": box.describe()}]
         results = []
         while len(record.tool_calls) < self.max_tool_calls:
@@ -323,7 +378,7 @@ class Agent:
                 messages.append({"role": "tool", "tool_name": name, "content": result})
         messages.append({"role": "user", "content": FINAL})
         for attempt in range(MAX_RETRIES + 1):
-            final = self._chat(record, messages, schema=answer_schema(box))
+            final = self._chat(record, messages, schema=answer_schema(box, self.v5))
             self._read_final(record, final.get("content", ""), box)
             problems = record.misreads or record.violations
             if record.bad_final or not problems or attempt == MAX_RETRIES:
@@ -336,6 +391,10 @@ class Agent:
                     if record.misreads else RETRY_RULES.format(why="; ".join(record.violations)))
             messages += [{"role": "assistant", "content": final.get("content", "")},
                          {"role": "user", "content": text}]
+        if self.v5:
+            record.model_cause = record.cause
+            if record.violations and not record.misreads:
+                record.cause = settle(record.cause, record.checks)
         record.unsupported = unsupported_claims(record.evidence, results)
         record.seconds = time.perf_counter() - start
         self.records.append(record)

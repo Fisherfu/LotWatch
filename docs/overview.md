@@ -29,6 +29,7 @@ or public.
 | Does causal triage help? | Alone it rarely names a wrong cause but often says "none" at the first flagged lot. Used first, with the rules as fallback: 90.3% on 72 new cases against 87.5%, and 100% from the third flagged lot on |
 | And with smaller or simultaneous faults? | Every investigator misses causes whose trace is below 3σ: 36% to 49% right on 80 harder cases. When two causes start together, the rules and causal triage now answer "can't tell", and name a wrong cause for 2% to 5% of faults instead of 14% to 22% |
 | And the LLM agent on those? | 48.8%, the top score, but by leaning towards material when two causes start together; on the other 56 cases it is last (42.9%), and it names a wrong cause for 20% of faults |
+| Can the agent say "can't tell"? | Version 5 can: on 80 new hard cases it never named a wrong cause for a fault (v4: 12.5%), but its accuracy fell from 47.5% to 30.0%, because v4's wins on simultaneous causes were guesses |
 
 ## Decisions worth asking about
 
@@ -56,7 +57,7 @@ The injected faults are large; on smaller ones every method degrades (README, Ha
 ## Check it yourself
 
 ```bash
-pip install -e ".[dev]" && pytest          # 96 tests, no model or network needed
+pip install -e ".[dev]" && pytest          # 100 tests, no model or network needed
 lotwatch evaluate --line DEMO-A --seeds 30 # monitoring results
 lotwatch cases-evaluate                    # triage, rules and causal triage on all 72 cases
 lotwatch cases-evaluate --set final        # the third set, where the two-stage score comes from

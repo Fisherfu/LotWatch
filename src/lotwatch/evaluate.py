@@ -368,7 +368,8 @@ def agent_stats(records) -> pd.DataFrame:
         "first_misreads": len(r.retries[0]["misreads"]) if r.retries else len(r.misreads),
         "first_violations": (len(r.retries[0]["violations"]) if r.retries
                              else len(r.violations)),
-        "changed": bool(r.retries) and r.retries[0]["cause"] != r.cause,
+        "changed": bool(r.retries) and r.retries[0]["cause"] != (r.model_cause or r.cause),
+        "settled": bool(r.model_cause) and r.model_cause != r.cause,
         "context_full": r.context_full,
         "prompt_tokens": r.prompt_tokens, "output_tokens": r.output_tokens,
         "seconds": r.seconds} for r in records])
@@ -387,6 +388,7 @@ def agent_stats(records) -> pd.DataFrame:
         "cases_with_misread_check": (df["misreads"] > 0).mean(),
         "cases_breaking_rules_first": (df["first_violations"] > 0).mean(),
         "cases_breaking_rules": (df["violations"] > 0).mean(),
+        "settled_share": df["settled"].mean(),
         "mean_prompt_tokens": df["prompt_tokens"].mean(),
         "mean_output_tokens": df["output_tokens"].mean(),
         "median_seconds": df["seconds"].median(),

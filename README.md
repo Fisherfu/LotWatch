@@ -456,6 +456,50 @@ lotwatch agent-evaluate --set hard --out var/agent/hard.jsonl   # about 2 hours 
 python scripts/agent_hard.py        # scores the logged run against the other investigators
 ```
 
+### Agent version 5: saying "can't tell"
+
+Version 5 (`--v5`) changes the agent in three ways, built on the original build cases and `hard`:
+
+- **The rule for two causes.** "Pick the one with the clearest evidence" became the rule the
+  code baseline uses: a parameter or material lot beats a machine, the one that started closer
+  to the metric wins, and equally close starts are answered `material|parameter`.
+- **The rule check covers that choice.** One cause named while another fits and started as
+  close is sent back, as an answer its own checks rule out already was.
+- **A rule-breaking answer is settled.** If the answer still breaks the rules after both retries,
+  causes its own readings rule out are dropped (`settle`). An answer of none stays none, and
+  nothing is settled while the readings themselves disagree with the tools.
+
+On the build cases, v5 scored 80.8%, the same as v4, with 7 answers changed; it twice called a
+machine gap of 1.6σ to 1.9σ "no start lot, so no cause". On `hard`, 30.0% with no wrong
+cause. Then both versions were scored once on `hard2`, new to the agent:
+
+| Investigator | Correct | Precision (one cause named) | Wrong cause on a fault | Can't tell on a fault (right cause among them) | Says none on a fault | Blames something on a false alarm |
+|---|---|---|---|---|---|---|
+| Agent v4 | 47.5% | 71.9% | 12.5% | 0% | 51.6% | 6.2% |
+| Agent v5 | 30.0% | 90.0% | 0% | 32.8% (100%) | 53.1% | 6.2% |
+| Rule-based triage | 48.8% | 63.9% | 20.3% | 0% | 43.8% | 0% |
+| Rules on the agent's tools | 32.5% | 76.9% | 4.7% | 32.8% (100%) | 46.9% | 0% |
+| Two-stage with v2 | 42.5% | 90.0% | 3.1% | 31.2% (100%) | 37.5% | 0% |
+
+- **v4 leaned towards material again:** 18 of the 24 simultaneous cases, which put 6 of 12
+  temperature faults on the material lot. v5 answered "can't tell" on 21 of them, and in all 21
+  the right cause was among the two it named.
+- **On the other 56 cases the two versions tie,** 23 right each, below the rules (26) and two-stage
+  (30). The prompt change fixed the choice between causes, not the reading of small ones.
+- **v5 never named a wrong cause for a fault,** the only investigator here to do so, but it says
+  none for half of them; all 8 cases of machine wear went unblamed.
+- **Settling acted once,** dropping a temperature step that its own reading put inside 3σ. Two
+  answers kept misread checks and so were not settled: one was right, the other blamed a
+  material lot for a false alarm.
+
+A 4B model reads the tools well enough; deciding from those readings is still better done by
+code.
+
+```bash
+lotwatch agent-evaluate --v5 --set hard2 --out var/agent/v5-hard2.jsonl
+python scripts/agent_hard.py --set hard2 --log results/agent/qwen3-4b-instruct-hard2-v5.jsonl --name "agent v5"
+```
+
 ## Tennessee Eastman Process
 
 The same Nelson rules on the Tennessee Eastman Process (Rieth et al. 2017; 500 testing runs per
@@ -627,6 +671,8 @@ and replace `SyntheticSource` in `pipeline.py`.
 - [x] LLM agent that investigates an alert, scored with the same harness
 - [ ] LLM agent on real-looking messy data, where fixed rules break down
 - [x] LLM agent scored on the hard set (it leans towards material, and cannot say "can't tell")
+- [x] LLM agent that says "can't tell" (no wrong cause on `hard2`, but more often none)
+- [ ] LLM agent that names machine wear as reliably as the rules do
 - [x] Causal methods compared with the current association-based triage
 - [x] Causal triage with ordinary material lots left out of the fit, scored on new cases
 - [x] Causal triage that sees parameter steps below 3σ (EWMA exposure; half-size steps only)

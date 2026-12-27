@@ -296,16 +296,32 @@ def tool_rules(cfg: LineConfig, case: Case, data: LineData, series: pd.DataFrame
     if "material_lots" in box.tools:
         checks["material"] = {k: fact(f"material.{k}")
                               for k in ("asked_lot_property_z", "started_lots_ago")}
-    fits = [c for c, why in assess(checks).items() if why is None]
-    metric_ago = checks["metric_started_lots_ago"] or 0
-    timed = []
-    if "parameter" in fits:
-        timed += [(abs(p["started_lots_ago"] - metric_ago), "parameter")
-                  for p in checks["parameters"].values()
-                  if p["started_lots_ago"] is not None]
-    if "material" in fits:
-        timed.append((abs(checks["material"]["started_lots_ago"] - metric_ago), "material"))
-    if timed:
-        best = min(gap for gap, _ in timed)
-        return "|".join(sorted({cause for gap, cause in timed if gap == best}))
-    return "machine" if "machine" in fits else "none"
+    return decide(checks)
+
+
+def start_gaps(checks: dict) -> dict[str, float]:
+    """For each parameter or material lot cause that fits the rules: how many lots its start is
+    from the metric's (for "parameter", the closest of the parameters that fit)."""
+    verdict = assess(checks)
+    metric_ago = _num(checks.get("metric_started_lots_ago")) or 0.0
+    gaps = {}
+    if verdict["parameter"] is None:
+        params = checks["parameters"].values()
+        starts = [abs(_num(p.get("started_lots_ago")) - metric_ago) for p in params
+                  if isinstance(p, dict) and abs(_num(p.get("asked_lot_z")) or 0) > OFF
+                  and _num(p.get("started_lots_ago")) is not None]
+        gaps["parameter"] = min(gap for gap in starts if gap <= NEAR)
+    if "material" in verdict and verdict["material"] is None:
+        gaps["material"] = abs(_num(checks["material"].get("started_lots_ago")) - metric_ago)
+    return gaps
+
+
+def decide(checks: dict) -> str:
+    """The stated rules on a check form. A parameter or material lot whose start is closest to
+    the metric's wins; equally close starts cannot be told apart, so both are answered; a
+    machine only if neither fits."""
+    gaps = start_gaps(checks)
+    if gaps:
+        best = min(gaps.values())
+        return "|".join(sorted(c for c, gap in gaps.items() if gap == best))
+    return "machine" if assess(checks)["machine"] is None else "none"
