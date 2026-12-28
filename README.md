@@ -28,6 +28,26 @@ away and almost never names a wrong cause, but needs two or three flagged lots o
 first, with the rules as fallback, it scores 90.3% on 72 new cases and 100% from the third
 flagged lot on ([details](#causal-triage)).
 
+**Every investigator, on the same cases.** 46 held-out cases of the standard scenarios, and 80
+harder ones (`hard2`): faults at a half and a third of their size, and decoys that start on the
+same lot as the real cause. No method was tuned on either set.
+
+| Investigator | Standard: correct | Standard: wrong cause on a fault | Hard: correct | Hard: wrong cause on a fault | Hard: "can't tell" on a fault |
+|---|---|---|---|---|---|
+| Rule-based triage | 67.4% | 22.2% | 48.8% | 20.3% | 0% |
+| Rules on the agent's tools (code, no model) | 89.1% | 5.6% | 32.5% | 4.7% | 32.8% |
+| Causal triage v2 | 65.2% | 0% | 36.2% | 1.6% | 18.8% |
+| Causal v2, else rules (two-stage) | 89.1% | 2.8% | 42.5% | 3.1% | 31.2% |
+| LLM agent v4 | 91.3% | 0% | 47.5% | 12.5% | 0% |
+| LLM agent v5 | not scored | | 30.0% | 0% | 32.8% |
+
+- **On the standard cases the agent and the code rules are close;** the tools do most of the work.
+- **On hard cases accuracy rewards guessing.** When two causes start on the same lot, nothing in
+  the data tells them apart. Triage and agent v4 pick one, and are often wrong; the others answer
+  "can't tell", with the right cause among the two every time. Read accuracy with wrong causes.
+- **Causes whose trace is below 3σ go unseen by every method,** as do most machine wear faults at
+  half size ([Harder faults](#harder-faults), [agent v5](#agent-version-5-saying-cant-tell)).
+
 A one-page summary for reviewers: [docs/overview.md](docs/overview.md).
 
 **All data is simulated.** The demo production lines, parts and stations are fictional; the
