@@ -47,6 +47,8 @@ same lot as the real cause. No method was tuned on either set.
   "can't tell", with the right cause among the two every time. Read accuracy with wrong causes.
 - **Causes whose trace is below 3σ go unseen by every method,** as do most machine wear faults at
   half size ([Harder faults](#harder-faults), [agent v5](#agent-version-5-saying-cant-tell)).
+- **Agent v6, scored once on a third hard set (`hard3`), answers as the code rules do:** 31.2% for
+  both, with 78 of 80 answers the same ([agent v6](#agent-version-6-machine-wear)).
 
 A one-page summary for reviewers: [docs/overview.md](docs/overview.md).
 
@@ -520,6 +522,50 @@ lotwatch agent-evaluate --v5 --set hard2 --out var/agent/v5-hard2.jsonl
 python scripts/agent_hard.py --set hard2 --log results/agent/qwen3-4b-instruct-hard2-v5.jsonl --name "agent v5"
 ```
 
+### Agent version 6: machine wear
+
+v5 read machine gaps of 1.15σ to 2.06σ correctly and still answered none: its prompt asked for a
+gap "well over +1 sigma", while the code rule is over +1σ. Version 6 (`--v6`) changes three
+things, built on the original build cases and 40 cases of `hard`:
+
+- **The machine rule matches the code.** A machine fits if its gap is over +1σ, and the gap alone
+  decides; no start lot is needed.
+- **An answer of none is checked too.** If the agent's own checks show a cause that fits by the
+  rules, the none is sent back with the reason. A none still given after both retries stays none.
+- **Settling works around misread checks.** When some readings disagree with the tools, settling
+  uses only those that agree, and drops causes they show to be too small.
+
+On the build cases 21 of 26 were right as logged, the same as v4 and v5. The last change came
+after seeing those answers; replaying the logged answers through it gives 23 of 26, the same as
+the rules, so that figure is optimistic. Machine wear: 2 of 3 on the build cases (v5: 0), 5 of 8
+on the `hard` machine cases (v5: 2). Then v6 was scored once on `hard3`, new to the agent:
+
+| Investigator | Correct | Precision (one cause named) | Wrong cause on a fault | Can't tell on a fault (right cause among them) | Says none on a fault | Blames something on a false alarm |
+|---|---|---|---|---|---|---|
+| Agent v6 | 31.2% | 71.4% | 4.7% | 29.7% (100%) | 50.0% | 6.2% |
+| Rule-based triage | 48.8% | 62.5% | 20.3% | 0% | 40.6% | 12.5% |
+| Rules on the agent's tools | 31.2% | 76.9% | 3.1% | 32.8% (100%) | 48.4% | 6.2% |
+| Causal triage v2 | 33.8% | 78.6% | 4.7% | 18.8% (100%) | 59.4% | 0% |
+| Two-stage with v2 | 40.0% | 77.3% | 6.2% | 28.1% (100%) | 39.1% | 6.2% |
+
+- **v6 answers as the rules do:** 78 of 80 answers are the same. Both others are a parameter step
+  with a simultaneous decoy, where the rules say "can't tell": v6 named material once (wrong) and
+  none once.
+- **Machine wear: 1 of 8, the same as the rules.** The tools measured a gap over 1σ in one case;
+  in the other seven it was -0.34σ to 0.98σ, so by the rule the answer is none. v6 read all eight
+  correctly. The limit is the 1σ rule, not the model: causal triage finds 4 of 8.
+- **The checks do the work.** 50% of first answers broke a rule and 52.5% had a misread check;
+  after the retries, 2.5% and 3.8%. Settling was never needed.
+- **Cost:** 3.8 tool calls, about 6,600 prompt tokens and a median of 101 s per case on a 4 GB GPU.
+
+With the rules stated exactly and checked by code, the 4B model reproduces the code rules; on these
+cases it adds nothing beyond them.
+
+```bash
+lotwatch agent-evaluate --v6 --set hard3 --out var/agent/v6-hard3.jsonl
+python scripts/agent_hard.py --set hard3 --log results/agent/qwen3-4b-instruct-hard3-v6.jsonl --name "agent v6"
+```
+
 ## Tennessee Eastman Process
 
 The same Nelson rules on the Tennessee Eastman Process (Rieth et al. 2017; 500 testing runs per
@@ -692,7 +738,8 @@ and replace `SyntheticSource` in `pipeline.py`.
 - [ ] LLM agent on real-looking messy data, where fixed rules break down
 - [x] LLM agent scored on the hard set (it leans towards material, and cannot say "can't tell")
 - [x] LLM agent that says "can't tell" (no wrong cause on `hard2`, but more often none)
-- [ ] LLM agent that names machine wear as reliably as the rules do
+- [x] LLM agent that names machine wear as reliably as the rules do (v6 matches them on `hard3`)
+- [ ] Machine wear with a gap under 1σ (the rules find 1 of 8 on `hard3`, causal triage 4)
 - [x] Causal methods compared with the current association-based triage
 - [x] Causal triage with ordinary material lots left out of the fit, scored on new cases
 - [x] Causal triage that sees parameter steps below 3σ (EWMA exposure; half-size steps only)

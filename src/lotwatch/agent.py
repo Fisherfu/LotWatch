@@ -10,11 +10,15 @@ reads the numbers right but judges them wrong. On either problem the model is to
 wrong and answers again, up to `MAX_RETRIES` times; every answer is kept. Every run keeps a record (steps, tool
 errors, misreadings, tokens, time) so the agent can be scored, not just tried.
 
-Version 5 (`Agent(model, v5=True)`) may answer "can't tell" (`material|parameter`) when a
+Version 5 (`Agent(model, version=5)`) may answer "can't tell" (`material|parameter`) when a
 parameter and a material lot both fit and started equally close to the metric; otherwise the
 closer one wins, as in `tools.decide`. Its rule check also sends back a single cause that leaves
 out an equally close one, and an answer still breaking the rules after every retry is settled
 (`settle`): causes its checks rule out are dropped, and a tie is answered as one.
+
+Version 6 states the machine rule as the code applies it (a gap over +1 sigma, not "well over"),
+and its rule check also sends back an answer of none when the model's own readings show a cause
+that fits. The model keeps the last word there: a none still given after the retries stays none.
 
 Models plug in through `ChatModel`: `OllamaChat` for a local open model, and a scripted fake
 in the tests, so CI never needs a model.
@@ -32,7 +36,7 @@ import pandas as pd
 from .cases import ANSWERS, Case, is_answer
 from .config import LineConfig
 from .source import LineData
-from .tools import Toolbox, ToolError, assess, start_gaps
+from .tools import GAP, NEAR, OFF, Toolbox, ToolError, _num, assess, decide, start_gaps
 
 MAX_TOOL_CALLS = 8
 MAX_RETRIES = 2  # answers sent back: misread checks, or a cause its own checks rule out
@@ -66,6 +70,13 @@ V5_PICK = """- If several fit, a parameter or material lot beats a machine. If a
 - If none fits, answer none."""
 assert V4_PICK in SYSTEM
 SYSTEM_V5 = SYSTEM.replace(V4_PICK, V5_PICK)
+V4_MACHINE = "- A machine fits if its gap from the other machines is well over +1 sigma."
+V6_MACHINE = "- A machine fits if its gap from the other machines is over +1 sigma."
+V6_NO_START = "do not apply the timing rule to a machine."
+assert V4_MACHINE in SYSTEM and V6_NO_START in SYSTEM
+SYSTEM_V6 = SYSTEM_V5.replace(V4_MACHINE, V6_MACHINE).replace(
+    V6_NO_START, V6_NO_START + "\n  Its gap alone decides.")
+PROMPTS = {4: SYSTEM, 5: SYSTEM_V5, 6: SYSTEM_V6}
 TIE = "material|parameter"
 
 FINAL = """Give your conclusion as JSON. First fill in "checks", copying each value from the
@@ -74,7 +85,7 @@ cause by the rules above. Cite only lots and numbers that appear in the tool res
 each evidence item name the tool that showed it."""
 
 
-def answer_schema(box: Toolbox, v5: bool = False) -> dict:
+def answer_schema(box: Toolbox, version: int = 4) -> dict:
     """The final answer. `checks` comes first, so the model reads before it decides."""
     def maybe(schema: dict) -> dict:
         return {"anyOf": [schema, {"type": "null"}]}
@@ -94,7 +105,7 @@ def answer_schema(box: Toolbox, v5: bool = False) -> dict:
     causes = list(ANSWERS)
     if box.station.uses_material:
         checks["material"] = obj({"asked_lot_property_z": number, "started_lots_ago": count})
-        if v5:
+        if version >= 5:
             causes.append(TIE)
     else:
         causes.remove("material")  # this station uses no material: not a possible answer
@@ -256,18 +267,22 @@ values from the Summary lines, then decide the cause again by the rules. The dis
 RETRY_RULES = """Your checks rule out the cause you chose, by the rules in your instructions:
 {why}. Decide the cause again by the rules. If no candidate fits, the answer is none."""
 
+RETRY_MISSED = """You answered none, but by the rules in your instructions your own checks show a
+cause that fits: {why}. Decide the cause again by the rules."""
 
-def rule_violations(cause: str, checks: dict, v5: bool = False) -> list[str]:
-    """Why the chosen cause breaks the rules, judged on the model's own readings. "none" is
-    never ruled out: the check stops unsupported causes, it does not pick one.
+
+def rule_violations(cause: str, checks: dict, version: int = 4) -> list[str]:
+    """Why the chosen cause breaks the rules, judged on the model's own readings. Up to version
+    5, "none" is never ruled out: the check stops unsupported causes, it does not pick one.
 
     Version 5 also checks the choice between a parameter and a material lot that both fit: the
-    one that started closer to the metric wins, and equally close ones are answered together."""
-    if not v5:
+    one that started closer to the metric wins, and equally close ones are answered together.
+    Version 6 also sends back "none" when the readings show a cause that fits (`missed`)."""
+    if version < 5:
         why = assess(checks).get(cause) if cause != "none" else None
         return [why] if why else []
     if cause == "none":
-        return []
+        return missed(checks) if version >= 6 else []
     verdict, parts = assess(checks), cause.split("|")
     out = [verdict[c] for c in parts if verdict.get(c)]
     gaps = start_gaps(checks)
@@ -283,16 +298,54 @@ def rule_violations(cause: str, checks: dict, v5: bool = False) -> list[str]:
     return out
 
 
-def settle(cause: str, checks: dict) -> str:
-    """Version 5's last word on an answer that still breaks the rules after every retry, judged
-    on the model's own readings: causes they rule out are dropped, a parameter or material lot
-    that started farther from the metric gives way to the closer one, and equally close ones are
+def missed(checks: dict) -> list[str]:
+    """For an answer of none: the causes the model's own readings show to fit, by the rules."""
+    fits = decide(checks)
+    if fits == "none":
+        return []
+    if fits == "machine":
+        gap = float(checks["machine"]["gap"])
+        return [f"the machine gap {gap:g} is over +{GAP:g} sigma, so machine fits"]
+    return [f"{c} is beyond +-{OFF:g} sigma and started within {NEAR} lots of the metric, "
+            f"so {c} fits" for c in fits.split("|")]
+
+
+def settle(cause: str, checks: dict, doubtful: frozenset = frozenset()) -> str:
+    """The last word on an answer that still breaks the rules after every retry, judged on the
+    model's own readings: causes they rule out are dropped, a parameter or material lot that
+    started farther from the metric gives way to the closer one, and equally close ones are
     answered together. It names a cause the model did not name only in place of, or beside, one
-    it did; an answer of none stays none. Not applied while checks are misread: then the readings
-    themselves are in doubt."""
+    it did; an answer of none stays none.
+
+    `doubtful` are the fact keys of readings the tools contradict (`misread_checks`). Version 5
+    settles nothing while any reading is doubtful. Version 6 still drops a cause whose own
+    size, read right, is within the limits (a parameter or material lot within +-3 sigma, a
+    machine gap not over +1 sigma), since no doubtful reading can change that; the rest is
+    settled only when no reading is doubtful."""
     if cause == "none":
         return cause
     verdict = assess(checks)
+
+    def sizes(c: str) -> list[tuple[str, object, float]]:
+        if c == "machine":
+            return [("machine.gap", (checks.get("machine") or {}).get("gap"), GAP)]
+        if c == "material":
+            return [("material.asked_lot_property_z",
+                     (checks.get("material") or {}).get("asked_lot_property_z"), OFF)]
+        params = checks.get("parameters") if isinstance(checks.get("parameters"), dict) else {}
+        return [(f"parameter.{n}.asked_lot_z", p.get("asked_lot_z"), OFF)
+                for n, p in params.items() if isinstance(p, dict)]
+
+    def too_small(c: str) -> bool:
+        read = sizes(c)
+        return bool(read) and all(
+            k not in doubtful and _num(v) is not None
+            and (_num(v) <= limit if c == "machine" else abs(_num(v)) <= limit)
+            for k, v, limit in read)
+
+    if doubtful:
+        kept = [c for c in cause.split("|") if not too_small(c)]
+        return "|".join(kept) or "none"
     kept = [c for c in cause.split("|") if verdict.get(c) is None]
     gaps = start_gaps(checks)
     if set(kept) & set(gaps):
@@ -304,8 +357,10 @@ def settle(cause: str, checks: dict) -> str:
 class Agent:
     """An investigator for `evaluate.evaluate_cases`. Keeps one `Record` per case."""
 
-    def __init__(self, model: ChatModel, max_tool_calls: int = MAX_TOOL_CALLS, v5: bool = False):
-        self.model, self.max_tool_calls, self.v5 = model, max_tool_calls, v5
+    def __init__(self, model: ChatModel, max_tool_calls: int = MAX_TOOL_CALLS, version: int = 4):
+        if version not in PROMPTS:
+            raise ValueError(f"no agent version {version}")
+        self.model, self.max_tool_calls, self.version = model, max_tool_calls, version
         self.records: list[Record] = []
 
     def __call__(self, cfg: LineConfig, case: Case, data: LineData,
@@ -326,7 +381,7 @@ class Agent:
         try:
             answer = json.loads(content)
             cause = answer.get("cause")
-            if not (cause in ANSWERS or self.v5 and cause == TIE and is_answer(cause)):
+            if not (cause in ANSWERS or self.version >= 5 and cause == TIE and is_answer(cause)):
                 raise ValueError(cause)
             record.cause = answer["cause"]
             record.evidence = [e for e in answer.get("evidence", []) if isinstance(e, dict)]
@@ -334,7 +389,7 @@ class Agent:
             if isinstance(answer.get("checks"), dict):
                 record.checks = answer["checks"]
                 record.misreads = misread_checks(record.checks, box.facts)
-            record.violations = rule_violations(record.cause, record.checks, self.v5)
+            record.violations = rule_violations(record.cause, record.checks, self.version)
         except (ValueError, AttributeError):
             record.bad_final = True
 
@@ -343,7 +398,7 @@ class Agent:
         start = time.perf_counter()
         box = Toolbox(cfg, case, data, series)
         record = Record(case.case_id, self.model.name)
-        messages = [{"role": "system", "content": SYSTEM_V5 if self.v5 else SYSTEM},
+        messages = [{"role": "system", "content": PROMPTS[self.version]},
                     {"role": "user", "content": box.describe()}]
         results = []
         while len(record.tool_calls) < self.max_tool_calls:
@@ -378,7 +433,7 @@ class Agent:
                 messages.append({"role": "tool", "tool_name": name, "content": result})
         messages.append({"role": "user", "content": FINAL})
         for attempt in range(MAX_RETRIES + 1):
-            final = self._chat(record, messages, schema=answer_schema(box, self.v5))
+            final = self._chat(record, messages, schema=answer_schema(box, self.version))
             self._read_final(record, final.get("content", ""), box)
             problems = record.misreads or record.violations
             if record.bad_final or not problems or attempt == MAX_RETRIES:
@@ -387,14 +442,18 @@ class Agent:
             # the same review a colleague could make.
             record.retries.append({"cause": record.cause, "misreads": record.misreads,
                                    "violations": record.violations})
+            retry = RETRY_MISSED if record.cause == "none" else RETRY_RULES
             text = (RETRY_MISREAD + "\n".join(f"- {m}" for m in record.misreads)
-                    if record.misreads else RETRY_RULES.format(why="; ".join(record.violations)))
+                    if record.misreads else retry.format(why="; ".join(record.violations)))
             messages += [{"role": "assistant", "content": final.get("content", "")},
                          {"role": "user", "content": text}]
-        if self.v5:
+        if self.version >= 5:
             record.model_cause = record.cause
             if record.violations and not record.misreads:
                 record.cause = settle(record.cause, record.checks)
+            elif record.violations and self.version >= 6:
+                doubtful = frozenset(m.split(":")[0] for m in record.misreads)
+                record.cause = settle(record.cause, record.checks, doubtful)
         record.unsupported = unsupported_claims(record.evidence, results)
         record.seconds = time.perf_counter() - start
         self.records.append(record)

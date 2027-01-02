@@ -59,7 +59,11 @@ def main() -> None:
     p_agent.add_argument("--set", help="score every case of this case set instead of a split "
                                        "of the original set (e.g. hard)")
     p_agent.add_argument("--out", help="write every run (JSON lines) to this file")
-    p_agent.add_argument("--v5", action="store_true", help="agent version 5: may say can't tell")
+    p_agent.add_argument("--scenarios", help="only these scenarios, comma-separated")
+    p_agent.add_argument("--v5", action="store_const", const=5, dest="version", default=4,
+                         help="agent version 5: may say can't tell")
+    p_agent.add_argument("--v6", action="store_const", const=6, dest="version",
+                         help="agent version 6: also sends back a none its checks contradict")
     p_inv = sub.add_parser("investigate", help="run the LLM agent on one case and show it")
     p_inv.add_argument("case", help="case id, e.g. parameter_with_decoy-01")
     p_inv.add_argument("--model", default="qwen3:4b-instruct")
@@ -67,7 +71,8 @@ def main() -> None:
     p_inv.add_argument("--think", action="store_true")
     p_inv.add_argument("--ctx", type=int, default=8192, help="context window, tokens")
     p_inv.add_argument("--temperature", type=float, default=0.0)
-    p_inv.add_argument("--v5", action="store_true", help="agent version 5: may say can't tell")
+    p_inv.add_argument("--v5", action="store_const", const=5, dest="version", default=4)
+    p_inv.add_argument("--v6", action="store_const", const=6, dest="version")
     p_tep = sub.add_parser("tep-evaluate", help="score the SPC rules on Tennessee Eastman data")
     p_tep.add_argument("--data", default="data/tep")
     p_tep.add_argument("--runs", type=int, default=None, help="first N runs per fault (all)")
@@ -139,7 +144,7 @@ def main() -> None:
         from .evaluate import INVESTIGATORS, agent_stats, evaluate_cases
         _stay_awake()
         agent = Agent(OllamaChat(args.model, args.host, args.think, args.ctx, args.temperature),
-                      v5=args.v5)
+                      version=args.version)
         if args.out:
             open(args.out, "w").close()
 
@@ -152,9 +157,16 @@ def main() -> None:
                     f.write(json.dumps(dataclasses.asdict(record), ensure_ascii=False) + "\n")
             return record.cause
 
+        lines = load_lines(args.configs)
+        case_set = args.set or "original"
+        cases = None
+        if args.scenarios:
+            from .cases import all_cases
+            wanted = set(args.scenarios.split(","))
+            cases = [c for c in all_cases(lines, case_set) if c[1].scenario in wanted]
         by_scenario, by_split, _ = evaluate_cases(
-            load_lines(args.configs), {**INVESTIGATORS, f"agent {'v5' if args.v5 else 'v4'} {args.model}": logged},
-            split=None if args.set else args.split, case_set=args.set or "original")
+            lines, {**INVESTIGATORS, f"agent v{args.version} {args.model}": logged}, cases,
+            split=None if args.set else args.split, case_set=case_set)
         print(by_scenario.round(3).to_string(index=False), end="\n\n")
         print(by_split.round(3).to_string(index=False), end="\n\n")
         print(agent_stats(agent.records).round(3).T.to_string(header=False))
@@ -164,7 +176,7 @@ def main() -> None:
         lines = load_lines(args.configs)
         case, truth, seen, series = find(lines, args.case)
         model = OllamaChat(args.model, args.host, args.think, args.ctx, args.temperature)
-        record = Agent(model, v5=args.v5).investigate(lines[case.line], case, seen, series)
+        record = Agent(model, version=args.version).investigate(lines[case.line], case, seen, series)
         for call in record.tool_calls:
             print(f"> {call['name']}({json.dumps(call['args'])})")
             print(call.get("result") or f"Error: {call['error']}", end="\n\n")
